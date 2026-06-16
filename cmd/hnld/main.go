@@ -9,7 +9,7 @@ import (
 	svrcmd "github.com/cosmos/cosmos-sdk/server/cmd"
 
 	"github.com/peersyst/cbdc-node/app"
-	"github.com/peersyst/cbdc-node/cmd/cbdcd/cmd"
+	"github.com/peersyst/cbdc-node/cmd/hnld/cmd"
 )
 
 func main() {

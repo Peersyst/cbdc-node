@@ -7,7 +7,7 @@ import (
 	"cosmossdk.io/log"
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	sdktypes "github.com/cosmos/cosmos-sdk/types"
-	"github.com/peersyst/cbdc-node/cmd/cbdcd/cmd"
+	"github.com/peersyst/cbdc-node/cmd/hnld/cmd"
 
 	dbm "github.com/cosmos/cosmos-db"
 	simutils "github.com/cosmos/cosmos-sdk/testutil/sims"

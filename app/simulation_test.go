@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"cosmossdk.io/log"
-	"github.com/peersyst/cbdc-node/cmd/cbdcd/cmd"
+	"github.com/peersyst/cbdc-node/cmd/hnld/cmd"
 
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
 	sdk "github.com/cosmos/cosmos-sdk/types"

@@ -446,7 +446,7 @@ func getChainIDFromOpts(appOpts servertypes.AppOptions) (chainID string, err err
 }
 
 func tempDir(defaultHome string) string {
-	dir, err := os.MkdirTemp("", ".cbdcd-tmp")
+	dir, err := os.MkdirTemp("", ".hnld-tmp")
 	if err != nil {
 		dir = defaultHome
 	}
