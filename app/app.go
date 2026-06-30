@@ -924,6 +924,10 @@ func (app *App) InitChainer(ctx sdk.Context, req *abci.RequestInitChain) (*abci.
 }
 
 func (app *App) PreBlocker(ctx sdk.Context, _ *abci.RequestFinalizeBlock) (*sdk.ResponsePreBlock, error) {
+	if err := app.setupPreBlockUpgradeHandlers(ctx); err != nil {
+		return nil, err
+	}
+
 	return app.mm.PreBlock(ctx)
 }
 
