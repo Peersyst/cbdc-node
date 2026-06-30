@@ -13,13 +13,13 @@ var rollingUpgradeHandlers = []struct {
 	handler upgradetypes.UpgradeHandler
 }{
 	{name: "v0.0.2", handler: appupgrades.ReduceBlockTime},
-	{name: "v0.0.3", handler: appupgrades.ReduceBlockTime},
+	{name: "v0.0.3", handler: appupgrades.IncreaseBlockTime},
 	{name: "v0.0.4", handler: appupgrades.ReduceBlockTime},
-	{name: "v0.0.5", handler: appupgrades.ReduceBlockTime},
+	{name: "v0.0.5", handler: appupgrades.IncreaseBlockTime},
 	{name: "v0.0.6", handler: appupgrades.ReduceBlockTime},
-	{name: "v0.0.7", handler: appupgrades.ReduceBlockTime},
+	{name: "v0.0.7", handler: appupgrades.IncreaseBlockTime},
 	{name: "v0.0.8", handler: appupgrades.ReduceBlockTime},
-	{name: "v0.0.9", handler: appupgrades.ReduceBlockTime},
+	{name: "v0.0.9", handler: appupgrades.IncreaseBlockTime},
 }
 
 func (app *App) setupUpgradeHandlers() {
