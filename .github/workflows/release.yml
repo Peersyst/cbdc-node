@@ -26,7 +26,7 @@ jobs:
     # Image must match the Go version in go.mod / Dockerfile (1.23.8).
     # goreleaser-cross ships the CGO cross-compilers required by .goreleaser.yml.
     container:
-      image: goreleaser/goreleaser-cross:v1.23.8
+      image: goreleaser/goreleaser-cross:v1.22
     steps:
       - name: Repository checkout
         uses: actions/checkout@v4
