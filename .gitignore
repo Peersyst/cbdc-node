@@ -12,3 +12,4 @@ release/
 *.html
 
 bin/
+.claude/
