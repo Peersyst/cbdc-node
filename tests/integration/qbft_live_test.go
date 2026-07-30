@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +34,20 @@ import (
 // build the real contracts.
 const storageWriterCode = "0x6008600c60003960086000f36020356000355500"
 
-var liveChainID = big.NewInt(1338)
+// liveChainID reads the chain id from the node instead of assuming one. Every
+// Scenario A spoke is the same chain with a different chainId injected, so a
+// hardcoded value restricts this test to whichever spoke it was written against:
+// signing fails with "Wrong chainId", and the ClientState below would describe
+// the wrong counterparty.
+func liveChainID(t *testing.T, ctx context.Context, c *rpc.Client) *big.Int {
+	t.Helper()
+
+	var hex string
+	require.NoError(t, c.CallContext(ctx, &hex, "eth_chainId"))
+	id, ok := new(big.Int).SetString(strings.TrimPrefix(hex, "0x"), 16)
+	require.Truef(t, ok, "eth_chainId: cannot parse %q", hex)
+	return id
+}
 
 // TestLive_InboundLegEndToEnd is the closest thing to the pilot that can be run
 // without the counterparty's contracts: a real packet commitment written into a
@@ -115,7 +129,7 @@ func TestLive_InboundLegEndToEnd(t *testing.T) {
 	// Besu's wall clock are unrelated, and what is under test here is byte
 	// agreement, not time policy — which VerifyHeader's own unit tests cover.
 	clientStateBz, err := cdc.Marshal(&qbfttypes.ClientState{
-		ChainId:            uint64(liveChainID.Int64()),
+		ChainId:            uint64(liveChainID(t, ctx, rpcClient).Int64()),
 		TrustingPeriod:     uint64((100 * 365 * 24 * time.Hour) / time.Second),
 		MaxClockDrift:      uint64((100 * 365 * 24 * time.Hour) / time.Second),
 		LatestHeight:       trustedHeight,
@@ -185,7 +199,7 @@ func liveSend(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.Priva
 		GasPrice: big.NewInt(0),
 		Data:     data,
 	})
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(liveChainID), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(liveChainID(t, ctx, c)), key)
 	require.NoError(t, err)
 	raw, err := signed.MarshalBinary()
 	require.NoError(t, err)

@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,8 +32,23 @@ import (
 //	runtime: 6020356000355500           value=calldata[32], key=calldata[0], SSTORE, STOP
 const storageWriterCode = "0x6008600c60003960086000f36020356000355500"
 
-// besuChainID matches the genesis this test expects; zeroBaseFee lets gas price be 0.
-var besuChainID = big.NewInt(1338)
+// chainIDOf reads the chain id from the node rather than assuming one. Every
+// Scenario A spoke is the same chain with a different chainId injected, so a
+// hardcoded value silently restricts this test to whichever spoke it was written
+// against -- it fails with "Wrong chainId" on every other one.
+func chainIDOf(t *testing.T, ctx context.Context, c *rpc.Client) *big.Int {
+	t.Helper()
+
+	var hex string
+	if err := c.CallContext(ctx, &hex, "eth_chainId"); err != nil {
+		t.Fatalf("eth_chainId: %v", err)
+	}
+	id, ok := new(big.Int).SetString(strings.TrimPrefix(hex, "0x"), 16)
+	if !ok {
+		t.Fatalf("eth_chainId: cannot parse %q", hex)
+	}
+	return id
+}
 
 // liveRPC returns a raw RPC client, or skips. QBFT_BESU_KEY must hold the hex
 // private key of a genesis-funded account — a devnet key, never a real one.
@@ -142,7 +158,7 @@ func send(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKe
 		Data:     data,
 	})
 
-	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(besuChainID), key)
+	signed, err := ethtypes.SignTx(tx, ethtypes.LatestSignerForChainID(chainIDOf(t, ctx, c)), key)
 	if err != nil {
 		t.Fatalf("sign tx: %v", err)
 	}
