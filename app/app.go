@@ -13,6 +13,8 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/x/auth/posthandler"
 	"github.com/peersyst/cbdc-node/app/ante"
+	"github.com/peersyst/cbdc-node/app/ibc/corridorpause"
+	"github.com/peersyst/cbdc-node/app/ibc/ratelimitv2guard"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -656,11 +658,23 @@ func New(
 
 	/**** IBC V2 ****/
 
-	// create IBC v2 transfer stack from bottom to top of stack
+	// create IBC v2 transfer stack from bottom to top of stack, mirroring v1
 	var transferStackV2 ibcapi.IBCModule
 	transferStackV2 = transferv2.NewIBCModule(app.TransferKeeper)
 	transferStackV2 = ratelimitv2.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
+	// ratelimitv2 silently passes v2 sends that have no client-keyed quota. The
+	// guard wraps it to make that gap loud (event + error log) without blocking
+	// the packet, so a v2 upgrade that forgets client-keyed quotas cannot leave
+	// outflows unlimited unnoticed.
+	transferStackV2 = ratelimitv2guard.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
 	transferStackV2 = erc20v2.NewIBCMiddleware(transferStackV2, app.Erc20Keeper)
+
+	// The governance emergency stop for a corridor, outermost so a paused client is
+	// refused before any inner middleware escrows, mints or converts. x/cbdc's
+	// issuance_paused does not reach IBC — it is checked only in that module's own
+	// mint and burn path — so without this there is no gov-held lever that stops a
+	// corridor without also stopping domestic transfers.
+	transferStackV2 = corridorpause.NewIBCMiddleware(app.CbdcKeeper, transferStackV2)
 
 	// Create static IBC v2 router, add transfer route, then set it (SetRouterV2 does not seal)
 	ibcRouterV2 := ibcapi.NewRouter()
