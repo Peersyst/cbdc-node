@@ -46,16 +46,17 @@ import (
 
 func main() {
 	var (
-		besuRPC   = flag.String("besu-rpc", "http://127.0.0.1:8645", "counterparty Besu JSON-RPC endpoint")
-		clientID  = flag.String("client-id", "", "QBFT client id on cbdc-node to update")
-		contract  = flag.String("contract", "", "IBC contract address on the counterparty")
-		trustedAt = flag.Uint64("trusted-height", 0, "height the QBFT client has already verified")
-		targetAt  = flag.Uint64("target-height", 0, "height to prove the packet at; 0 means the packet's own height is unknown, so this is required")
-		packetHex = flag.String("packet-hex", "", "encoded packet from the counterparty's send event")
-		signer    = flag.String("signer", "", "bech32 address that will sign on cbdc-node")
-		evmChain  = flag.Uint64("evm-chain-id", 1449999, "cbdc-node EVM chain id, for the tx encoding config")
-		gasLimit  = flag.Uint64("gas", 2_000_000, "gas limit for the generated tx")
-		out       = flag.String("out", "unsigned.json", "file to write the unsigned tx to")
+		besuRPC     = flag.String("besu-rpc", "http://127.0.0.1:8645", "counterparty Besu JSON-RPC endpoint")
+		clientID    = flag.String("client-id", "", "QBFT client id on cbdc-node to update")
+		contract    = flag.String("contract", "", "IBC contract address on the counterparty")
+		trustedAt   = flag.Uint64("trusted-height", 0, "height the QBFT client has already verified")
+		targetAt    = flag.Uint64("target-height", 0, "height to prove the packet at; 0 means the packet's own height is unknown, so this is required")
+		packetHex   = flag.String("packet-hex", "", "encoded packet from the counterparty's send event")
+		timeoutMode = flag.Bool("as-timeout", false, "build a MsgTimeout instead of a MsgRecvPacket. NB: not named -timeout, which the testing package already registers as a duration in any binary that links it: proves the packet receipt is ABSENT on the counterparty, which refunds the escrow on this chain")
+		signer      = flag.String("signer", "", "bech32 address that will sign on cbdc-node")
+		evmChain    = flag.Uint64("evm-chain-id", 1449999, "cbdc-node EVM chain id, for the tx encoding config")
+		gasLimit    = flag.Uint64("gas", 2_000_000, "gas limit for the generated tx")
+		out         = flag.String("out", "unsigned.json", "file to write the unsigned tx to")
 	)
 	flag.Parse()
 
@@ -75,6 +76,7 @@ func main() {
 		evmChain: *evmChain,
 		gasLimit: *gasLimit,
 		out:      *out,
+		timeout:  *timeoutMode,
 	}
 
 	if err := run(context.Background(), cfg, *packetHex); err != nil {
@@ -93,6 +95,7 @@ type config struct {
 	evmChain uint64
 	gasLimit uint64
 	out      string
+	timeout  bool
 }
 
 func run(ctx context.Context, cfg config, packetHex string) error {
@@ -141,11 +144,29 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 		return err
 	}
 
-	proof, err := p.PacketCommitmentProof(ctx, packet.SourceClient, packet.Sequence, cfg.target)
-	if err != nil {
-		return err
+	// Two directions, two proofs. A receive proves the commitment is PRESENT in the
+	// counterparty's store; a timeout proves the receipt is ABSENT, which is what
+	// entitles this chain to refund its own escrow. The receipt is keyed by the
+	// packet's DESTINATION client, because that is the store it would have been
+	// written into.
+	var (
+		proof *types.StorageProof
+		final sdk.Msg
+	)
+	if cfg.timeout {
+		proof, err = p.PacketReceiptProof(ctx, packet.DestinationClient, packet.Sequence, cfg.target)
+		if err != nil {
+			return err
+		}
+		final, err = msgs.Timeout(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
+	} else {
+		proof, err = p.PacketCommitmentProof(ctx, packet.SourceClient, packet.Sequence, cfg.target)
+		if err != nil {
+			return err
+		}
+		final, err = msgs.RecvPacket(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
 	}
-	recv, err := msgs.RecvPacket(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
+	recv := final
 	if err != nil {
 		return err
 	}
