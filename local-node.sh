@@ -1,3 +1,8 @@
+#!/usr/bin/env bash
+# The script is executable and uses bash-only syntax ([[ ]], $OSTYPE), so it must
+# declare bash explicitly -- without this it runs under /bin/sh, which is dash on
+# Debian-based images and fails on those constructs.
+
 CHAINID="cbdc_1449999-1"
 MONIKER="localnet"
 # Remember to change to other types of keyring like 'file' in-case exposing to outside world,
@@ -14,6 +19,11 @@ TRACE=""
 
 # feemarket params basefee
 BASEFEE=0
+
+# staking unbonding time. A tendermint light client's trusting period must be
+# shorter than this, so at the 60s default an IBC client expires almost as soon
+# as it is created. Override for IBC work, e.g. UNBONDING_TIME=1814400s.
+UNBONDING_TIME="${UNBONDING_TIME:-60s}"
 
 # Path variables
 CONFIG=$HOMEDIR/config/config.toml
@@ -44,7 +54,7 @@ jq '.app_state["gov"]["params"]["min_deposit"][0]["amount"]="1"' "$GENESIS" >"$T
 jq '.app_state["gov"]["params"]["voting_period"]="10s"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["gov"]["params"]["expedited_voting_period"]="5s"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["staking"]["params"]["bond_denom"]="apoa"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
-jq '.app_state["staking"]["params"]["unbonding_time"]="60s"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
+jq '.app_state["staking"]["params"]["unbonding_time"]="'${UNBONDING_TIME}'"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["feemarket"]["params"]["base_fee"]="'${BASEFEE}'"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["feemarket"]["params"]["no_base_fee"]=true' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["feemarket"]["params"]["min_gas_price"]="0.000000000000000000"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"

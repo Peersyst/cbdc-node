@@ -1,0 +1,37 @@
+[[chains]]
+type = "cosmos"
+chain_id = "cbdc_1449999-1"
+rpc_addr = "http://127.0.0.1:26657"
+grpc_addr = "http://127.0.0.1:9090"
+account_prefix = "ethm"
+key_name = "mrly"
+key_file = "/home/alvaro-laptop/work/cbdc/cbdc-node/scripts/ibcv2-devnet/mercury-keys/chain-a.toml"
+gas_multiplier = 1.5
+max_gas = 3000000
+default_gas = 800000
+
+[chains.gas_price]
+amount = 0.0
+denom = "axrp"
+
+[[chains]]
+type = "cosmos"
+chain_id = "cbdc_1449998-1"
+rpc_addr = "http://127.0.0.1:26757"
+grpc_addr = "http://127.0.0.1:9190"
+account_prefix = "ethm"
+key_name = "mrly"
+key_file = "/home/alvaro-laptop/work/cbdc/cbdc-node/scripts/ibcv2-devnet/mercury-keys/chain-b.toml"
+gas_multiplier = 1.5
+max_gas = 3000000
+default_gas = 800000
+
+[chains.gas_price]
+amount = 0.0
+denom = "axrp"
+
+[[relays]]
+src_chain = "cbdc_1449999-1"
+dst_chain = "cbdc_1449998-1"
+src_client_id = "07-tendermint-0"
+dst_client_id = "07-tendermint-0"

@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/data -v "/tmp/claude-1000/-home-alvaro-laptop-work-cbdc/6bf21cc8-f549-4804-97d9-5330a30c0764/scratchpad/devnet/chain-c:/data" ${SIMD_IMAGE:-ghcr.io/cosmos/ibc-go-simd:main} "$@" --home /data --node http://127.0.0.1:26857
