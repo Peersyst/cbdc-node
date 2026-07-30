@@ -64,7 +64,25 @@ func main() {
 	rpcURL := flag.String("besu-rpc", "http://127.0.0.1:8745", "Besu JSON-RPC endpoint")
 	txHash := flag.String("tx", "", "transaction hash of the sendTransfer")
 	onchain := flag.String("commitment", "", "commitment read from Besu storage, to cross-check")
+	toSolidity := flag.String("to-solidity", "", "reverse direction: given a protobuf packet hex, print the Solidity tuple for cast. Used to submit a cbdc-node packet to the counterparty's ICS26Router")
 	flag.Parse()
+
+	if *toSolidity != "" {
+		bz, err := hex.DecodeString(strings.TrimPrefix(*toSolidity, "0x"))
+		must(err, "decode packet hex")
+		var pk channeltypesv2.Packet
+		must(pk.Unmarshal(bz), "unmarshal packet")
+		// The Solidity Packet tuple, in the field order IICS26RouterMsgs.Packet
+		// declares: (sequence, sourceClient, destClient, timeoutTimestamp, payloads[]).
+		var pls []string
+		for _, pl := range pk.Payloads {
+			pls = append(pls, fmt.Sprintf(`("%s","%s","%s","%s",0x%s)`,
+				pl.SourcePort, pl.DestinationPort, pl.Version, pl.Encoding, hex.EncodeToString(pl.Value)))
+		}
+		fmt.Printf("(%d,\"%s\",\"%s\",%d,[%s])\n",
+			pk.Sequence, pk.SourceClient, pk.DestinationClient, pk.TimeoutTimestamp, strings.Join(pls, ","))
+		return
+	}
 
 	if *txHash == "" {
 		fmt.Fprintln(os.Stderr, "--tx is required")
