@@ -8,6 +8,7 @@ import (
 
 	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
 	commitmenttypesv2 "github.com/cosmos/ibc-go/v10/modules/core/23-commitment/types/v2"
+	host "github.com/cosmos/ibc-go/v10/modules/core/24-host"
 	"github.com/cosmos/ibc-go/v10/modules/core/exported"
 
 	"github.com/peersyst/cbdc-node/app"
@@ -74,7 +75,17 @@ func TestQBFTClient_Lifecycle(t *testing.T) {
 
 	clientID, err := k.CreateClient(ctx, qbfttypes.ClientType, clientStateBz, consensusStateBz)
 	require.NoError(t, err, "creating a QBFT client must succeed")
-	require.Equal(t, "qbft-0", clientID, "client id is <type>-<sequence>")
+	require.Equal(t, "qbftclient-0", clientID, "client id is <type>-<sequence>")
+
+	// Regression guard. IBC v2 carries client ids where v1 carried channel ids, so
+	// a packet's source and destination ids are validated with
+	// ChannelIdentifierValidator -- minimum eight characters. CreateClient does not
+	// apply it, so a too-short ClientType yields clients that are created happily
+	// and then reject every MsgRecvPacket with "invalid destination ID". The id is
+	// baked into the counterparty registration on both sides and, under DEC-5, into
+	// the escrow address and voucher denom, so it cannot be corrected in place.
+	require.NoError(t, host.ChannelIdentifierValidator(clientID),
+		"a client id must be usable as a v2 packet destination, or no packet can ever be received")
 
 	// The route registered in app.go must resolve, and the client must be usable.
 	require.Equal(t, exported.Active, k.GetClientStatus(ctx, clientID))

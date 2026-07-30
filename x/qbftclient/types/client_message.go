@@ -9,7 +9,24 @@ import (
 
 // ClientType is the ibc-go client type identifier for this light client. Client
 // ids are formed as "<ClientType>-<sequence>", e.g. qbft-0.
-const ClientType = "qbft"
+// ClientType is the prefix of every client id this module creates: ibc-go
+// generates "<ClientType>-<sequence>".
+//
+// It must be at least six characters. IBC v2 carries client ids in the position
+// v1 used for channel ids, so a packet's source and destination ids are checked
+// with host.ChannelIdentifierValidator, which requires 8-64 characters. The
+// original value here was "qbft", producing "qbft-0" -- six characters. Clients
+// were created successfully, because MsgCreateClient does not apply that
+// validator, and then every MsgRecvPacket failed with
+//
+//	invalid destination ID: identifier qbft-0 has invalid length: 6,
+//	must be between 8-64 characters
+//
+// which is unrecoverable in place: the client id is baked into the counterparty
+// registration on both sides and, under DEC-5, into the escrow address and
+// voucher denom. Caught on the bench rig; it would otherwise have surfaced at the
+// pilot's first receive.
+const ClientType = "qbftclient"
 
 // ClientType implements the ibc-go exported.ClientState interface.
 func (cs *ClientState) ClientType() string { return ClientType }
