@@ -82,6 +82,17 @@ bin/cbdcd --home "$HOMEDIR" genesis gentx alice 1000000apoa --fees ${BASEFEE}axr
 
 bin/cbdcd --home "$HOMEDIR" genesis collect-gentxs
 
+# Optionally seed bank metadata for an inbound IBC voucher before the chain ever
+# starts. It has to happen here: ibc-go writes synthesised metadata on the first
+# receive only when none exists, and x/bank has no MsgSetDenomMetadata, so after
+# the first transfer there is no way to correct it. See
+# scripts/seed-voucher-metadata.sh.
+#
+#   SEED_VOUCHER="qbftclient-0 0xfE0B... tCeBM_BRL 'Test CeBM BRL' 18" ./local-node.sh
+if [ -n "${SEED_VOUCHER:-}" ]; then
+	eval "scripts/seed-voucher-metadata.sh \"$GENESIS\" $SEED_VOUCHER"
+fi
+
 bin/cbdcd --home "$HOMEDIR" genesis validate
 
 if [[ $1 == "pending" ]]; then
