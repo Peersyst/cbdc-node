@@ -560,6 +560,14 @@ func New(
 	)
 	app.TransferKeeper.SetAddressCodec(evmaddress.NewEvmCodec(sdk.GetConfig().GetBech32AccountAddrPrefix()))
 
+	// Route v1 outbound packets through the rate limit keeper, which implements
+	// ICS4Wrapper. Constructed with the channel keeper above, the transfer keeper
+	// would send straight to core IBC and outbound quotas would never be applied
+	// (inbound is unaffected: it runs through the IBCModule stack). Only the v1
+	// send path uses the ICS4Wrapper; v2 accounting happens in ratelimitv2's
+	// OnSendPacket, so this does not double count.
+	app.TransferKeeper.WithICS4Wrapper(app.RateLimitKeeper)
+
 	transferModule := transfer.NewAppModule(app.TransferKeeper)
 	// Create the app.ICAHostKeeper
 	app.ICAHostKeeper = icahostkeeper.NewKeeper(
