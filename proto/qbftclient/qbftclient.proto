@@ -1,0 +1,97 @@
+syntax = "proto3";
+package qbftclient;
+
+option go_package = "github.com/peersyst/cbdc-node/x/qbftclient/types";
+
+// ClientState is the persistent configuration of a light client of a
+// Hyperledger Besu QBFT chain.
+//
+// Heights are plain uint64 block numbers rather than ibc.core.client.v1.Height.
+// QBFT has no revision concept -- there is no chain-halt-and-restart protocol
+// that would bump one -- so the adapter maps these to revision 0 when the
+// ibc-go interface asks for a Height. This also keeps the proto free of an
+// ibc-go dependency, which matters because the verification core is
+// deliberately version-independent.
+message ClientState {
+  // chain_id is the EIP-155 chain id of the counterparty Besu network. It is
+  // not reused across networks: distinct chains sharing an id are mutually
+  // replayable and give the client no stable identity to key on.
+  uint64 chain_id = 1;
+
+  // trusting_period is how long a consensus state stays usable, in seconds. It
+  // must be shorter than the counterparty's own finality assumptions and is the
+  // window a relayer heartbeat has to hit before the client expires.
+  uint64 trusting_period = 2;
+
+  // max_clock_drift bounds how far ahead of local time a header's timestamp may
+  // be, in seconds. Headers beyond it are rejected rather than buffered.
+  uint64 max_clock_drift = 3;
+
+  // latest_height is the highest block number this client has verified.
+  uint64 latest_height = 4;
+
+  // frozen_height is the block number at which misbehaviour was detected, or 0
+  // when the client is not frozen. A frozen client processes no packets and can
+  // only be restored through the governance recovery path.
+  uint64 frozen_height = 5;
+
+  // ibc_contract_address is the 20-byte address of the IBC contract on the
+  // counterparty whose storage holds packet commitments. It plays the role a
+  // merkle prefix plays for a Cosmos counterparty: it says where in the state
+  // trie commitments live.
+  bytes ibc_contract_address = 6;
+}
+
+// ConsensusState is what the client remembers about one verified block.
+message ConsensusState {
+  // timestamp is the block's time in nanoseconds since the Unix epoch. Besu
+  // header timestamps are in seconds; the adapter scales them, because the
+  // ibc-go consensus-state interface is defined in nanoseconds.
+  uint64 timestamp = 1;
+
+  // state_root is the block's 32-byte state root, the anchor every
+  // Merkle-Patricia membership proof is verified against.
+  bytes state_root = 2;
+
+  // validators is the QBFT validator set this block carries, each entry a
+  // 20-byte address. It is the set trusted to seal the *next* header, which is
+  // how the client follows validator-set changes without a client migration. A
+  // header never authorises the set that vouches for it.
+  repeated bytes validators = 3;
+}
+
+// Header is a ClientMessage carrying one Besu block header to verify.
+message Header {
+  // rlp_header is the RLP encoding of the block header, exactly as the
+  // counterparty chain produced it. It is kept as an opaque blob rather than
+  // decomposed into fields: the header's hash is taken over this encoding, so
+  // re-serialising from parsed fields risks a digest that diverges from Besu's.
+  bytes rlp_header = 1;
+}
+
+// StorageProof is the Merkle-Patricia material proving one storage slot of the
+// counterparty's IBC contract, in the shape an eth_getProof response returns.
+//
+// Both halves are required: the account proof establishes the contract's storage
+// root against the block's state root, and the storage proof establishes the slot
+// against that storage root. Verifying the slot alone would prove it against a
+// storage root nobody vouched for.
+message StorageProof {
+  // account_proof is the list of RLP-encoded trie nodes from the state root down
+  // to the contract's account.
+  repeated bytes account_proof = 1;
+  // storage_proof is the list of RLP-encoded trie nodes from the contract's
+  // storage root down to the slot.
+  repeated bytes storage_proof = 2;
+}
+
+// Misbehaviour is a ClientMessage proving the counterparty's validators
+// equivocated: two headers at the same height, both carrying a valid quorum of
+// committed seals, with different block hashes. QBFT is instantly final, so this
+// cannot occur without validators signing conflicting blocks.
+message Misbehaviour {
+  // header_1 is the RLP encoding of the first conflicting header.
+  bytes header_1 = 1;
+  // header_2 is the RLP encoding of the second conflicting header.
+  bytes header_2 = 2;
+}

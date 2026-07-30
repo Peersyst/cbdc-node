@@ -136,6 +136,8 @@ import (
 	cbdctypes "github.com/peersyst/cbdc-node/x/cbdc/types"
 	poakeeper "github.com/peersyst/cbdc-node/x/poa/keeper"
 	poatypes "github.com/peersyst/cbdc-node/x/poa/types"
+	"github.com/peersyst/cbdc-node/x/qbftclient"
+	qbfttypes "github.com/peersyst/cbdc-node/x/qbftclient/types"
 
 	srvflags "github.com/cosmos/evm/server/flags"
 
@@ -687,6 +689,12 @@ func New(
 	tmLightClientModule := ibctm.NewLightClientModule(appCodec, storeProvider)
 	clientKeeper.AddRoute(ibctm.ModuleName, &tmLightClientModule)
 
+	// Light client of a Besu/QBFT counterparty. AddRoute takes any
+	// exported.LightClientModule, so this needs no ibc-go change; AllowedClients is
+	// left at its wildcard default, so no param update is required either.
+	qbftLightClientModule := qbftclient.NewLightClientModule(appCodec, storeProvider)
+	clientKeeper.AddRoute(qbfttypes.ClientType, &qbftLightClientModule)
+
 	/**** Module Hooks ****/
 
 	// register hooks after all modules have been initialized
@@ -757,6 +765,12 @@ func New(
 	)
 	app.BasicModuleManager.RegisterLegacyAminoCodec(cdc)
 	app.BasicModuleManager.RegisterInterfaces(interfaceRegistry)
+
+	// The QBFT light client has no AppModule of its own — it owns no state outside
+	// the client store and no genesis — so its client state, consensus state and
+	// client messages are registered directly. Without this the codec cannot
+	// unmarshal them into their ibc-go interface types.
+	qbftclient.RegisterInterfaces(interfaceRegistry)
 
 	// NOTE: upgrade module is required to be prioritized
 	app.mm.SetOrderPreBlockers(
