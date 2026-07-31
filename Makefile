@@ -132,7 +132,11 @@ lint-fix:
 ###                                Testing                                  ###
 ###############################################################################
 EXCLUDED_POA_PACKAGES=$(shell go list ./x/poa/... | grep -v /x/poa/testutil | grep -v /x/poa/client | grep -v /x/poa/simulation | grep -v /x/poa/types)
-EXCLUDED_UNIT_PACKAGES=$(shell go list ./... | grep -v tests | grep -v testutil | grep -v tools | grep -v app | grep -v docs | grep -v cmd | grep -v /x/poa/testutil | grep -v /x/poa/client | grep -v /x/poa/simulation | grep -v /x/poa/types)
+# Anchored on /app so only the app package itself is dropped -- its sole test is
+# TestFullAppSimulation, which needs the -Enabled/-NumBlocks/-Params flags the
+# test-sim-* targets pass and panics without them. The unanchored filter this
+# replaces also dropped app/ibc/corridorpause, i.e. the corridor pause middleware.
+EXCLUDED_UNIT_PACKAGES=$(shell go list ./... | grep -v tests | grep -v testutil | grep -v tools | grep -v '/app$$' | grep -v docs | grep -v cmd | grep -v /x/poa/testutil | grep -v /x/poa/client | grep -v /x/poa/simulation | grep -v /x/poa/types)
 
 mocks:
 	@echo "--> Installing mockgen"
@@ -140,11 +144,15 @@ mocks:
 	@echo "--> Generating mocks"
 	@./scripts/mockgen.sh
 
-test: test-poa test-integration test-sim-benchmark-simulation test-sim-full-app-fast
+test: test-unit test-integration test-sim-benchmark-simulation test-sim-full-app-fast
 
 test-integration:
 	@echo "--> Running integration testsuite"
 	@go test -mod=readonly -tags=test -v ./tests/integration
+
+test-unit:
+	@echo "--> Running unit tests"
+	@go test $(EXCLUDED_UNIT_PACKAGES)
 
 test-poa:
 	@echo "--> Running POA tests"

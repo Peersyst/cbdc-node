@@ -16,8 +16,9 @@ RUN make build
 
 FROM base AS integration
 RUN make lint
-# Unit tests
-RUN make test-poa
+# Unit tests -- test-unit, not test-poa: the latter runs ./x/poa/... only, which
+# left x/qbftclient, x/cbdc and app/ibc/corridorpause unenforced by CI.
+RUN make test-unit
 # Integration tests
 RUN make test-integration
 # Simulation tests
