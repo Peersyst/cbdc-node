@@ -8,6 +8,8 @@ release/
 
 
 .cbdcd/
+.cbdcd-*/
+.cbdcd.bak-*/
 *.out
 *.html
 
