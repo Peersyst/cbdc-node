@@ -41,6 +41,7 @@ import (
 	"github.com/peersyst/cbdc-node/x/qbftclient/prover"
 	"github.com/peersyst/cbdc-node/x/qbftclient/prover/besu"
 	"github.com/peersyst/cbdc-node/x/qbftclient/prover/msgs"
+	"github.com/peersyst/cbdc-node/x/qbftclient/prover/relaytx"
 	"github.com/peersyst/cbdc-node/x/qbftclient/types"
 )
 
@@ -135,28 +136,14 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 	}
 	defer chain.Close()
 
-	// The set the client trusts is the set carried by the header it last verified,
-	// so it is read from the counterparty rather than passed in — one fewer flag to
-	// get wrong, and it cannot disagree with the chain.
-	trustedHeader, err := chain.HeaderByNumber(ctx, cfg.trusted)
-	if err != nil {
-		return err
-	}
-	trustedSet, err := types.HeaderValidators(trustedHeader)
+	// Shared with cmd/qbftproofapi via relaytx, so the CLI and the service
+	// cannot drift apart on how a client update is assembled.
+	updates, err := relaytx.UpdateMsgs(ctx, chain, cfg.contract, cfg.clientID, cfg.trusted, cfg.target, cfg.signer)
 	if err != nil {
 		return err
 	}
 
 	p := prover.New(chain, cfg.contract)
-
-	headers, err := p.UpdateChain(ctx, trustedSet, cfg.trusted, cfg.target)
-	if err != nil {
-		return err
-	}
-	updates, err := msgs.UpdateClientChain(cfg.clientID, headers, cfg.signer)
-	if err != nil {
-		return err
-	}
 
 	// Three message kinds, three proofs. A receive proves the commitment is PRESENT
 	// in the counterparty's store; a timeout proves the receipt is ABSENT, which is
@@ -190,11 +177,12 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 		ack := channeltypesv2.Acknowledgement{AppAcknowledgements: [][]byte{ackBz}}
 		final, err = msgs.Acknowledgement(encCfg.Codec, packet, ack, proof, cfg.target, cfg.signer)
 	default:
-		proof, err = p.PacketCommitmentProof(ctx, packet.SourceClient, packet.Sequence, cfg.target)
-		if err != nil {
-			return err
+		recvs, recvErr := relaytx.RecvMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, cfg.target, cfg.signer)
+		if recvErr != nil {
+			return recvErr
 		}
-		final, err = msgs.RecvPacket(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
+		final = recvs[0]
 	}
 	recv := final
 	if err != nil {
@@ -221,8 +209,8 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 
 	fmt.Printf("packet       %s -> %s seq %d\n", packet.SourceClient, packet.DestinationClient, packet.Sequence)
 	fmt.Printf("client       %s, %d -> %d\n", cfg.clientID, cfg.trusted, cfg.target)
-	if len(headers) > 1 {
-		fmt.Printf("updates      %d headers (the validator set changed in this range)\n", len(headers))
+	if len(updates) > 1 {
+		fmt.Printf("updates      %d headers (the validator set changed in this range)\n", len(updates))
 	} else {
 		fmt.Printf("updates      1 header\n")
 	}
