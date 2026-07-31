@@ -14,8 +14,10 @@ import (
 	"github.com/cosmos/cosmos-sdk/types/module"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
+	"github.com/peersyst/cbdc-node/x/cbdc/client/cli"
 	"github.com/peersyst/cbdc-node/x/cbdc/keeper"
 	"github.com/peersyst/cbdc-node/x/cbdc/types"
+	"github.com/spf13/cobra"
 )
 
 var (
@@ -65,6 +67,13 @@ func (AppModuleBasic) RegisterGRPCGatewayRoutes(clientCtx client.Context, mux *r
 	if err := types.RegisterQueryHandlerClient(context.Background(), mux, types.NewQueryClient(clientCtx)); err != nil {
 		panic(err)
 	}
+}
+
+// GetTxCmd returns hand-written mint/burn commands instead of letting autocli
+// derive them: autocli's Coin flag panics for this module (pulsar Coin merged
+// into a dynamicpb message — see x/cbdc/client/cli/tx.go for the details).
+func (AppModuleBasic) GetTxCmd() *cobra.Command {
+	return cli.GetTxCmd()
 }
 
 // ----------------------------------------------------------------------------

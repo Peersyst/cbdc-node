@@ -63,9 +63,11 @@ func TestProvenAbsent_AcceptsOnlyAProvenEmptyAnswer(t *testing.T) {
 	c := &cbdcClient{rpc: srv.URL}
 
 	require.NoError(t, c.provenAbsent(context.Background(), []byte("path"), 7))
-	// prove=1 is what turns "version missing" into a hard error server-side;
-	// dropping it silently reopens the pruned-height ambiguity.
-	require.Equal(t, "1", q["prove"])
+	// prove=true is what turns "version missing" into a hard error
+	// server-side; dropping it silently reopens the pruned-height ambiguity.
+	// It must be the string "true": the RPC decodes prove as a JSON bool and
+	// 500s on "1", which this fake (like any mock) cannot catch.
+	require.Equal(t, "true", q["prove"])
 	require.Equal(t, "7", q["height"])
 }
 

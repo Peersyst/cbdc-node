@@ -24,9 +24,9 @@ import (
 type besuClient struct {
 	rpc string
 
-	// lastScanned is the highest block a SendPacket log has been seen in.
-	// Subsequent eth_getLogs queries start here instead of 0, so the scan
-	// window stops growing with chain length.
+	// lastScanned is the last block the SendPacket scan covered. Subsequent
+	// eth_getLogs queries start here instead of 0, so the scan window stops
+	// growing with chain length.
 	lastScanned uint64
 	// ackScanned is the same cursor for WriteAcknowledgement logs. Separate
 	// from lastScanned because the two scans advance at different rates, and
@@ -37,6 +37,65 @@ type besuClient struct {
 type sendPacket struct {
 	sequence uint64
 	txHash   string
+}
+
+// besuLogsMaxRange caps each eth_getLogs window. Besu enforces an RPC block
+// range limit (5000 by default) and rejects the WHOLE query above it, so a
+// cursor still at 0 -- every fresh start on a chain older than the limit --
+// would error on every tick forever: no inbound packets, no outbound acks,
+// escrows stranded. Chunking keeps each query legal no matter how far behind
+// the cursor is.
+const besuLogsMaxRange = 4000
+
+type rawLog struct {
+	Topics      []string `json:"topics"`
+	Data        string   `json:"data"`
+	TxHash      string   `json:"transactionHash"`
+	BlockNumber string   `json:"blockNumber"`
+}
+
+// logsSince pages eth_getLogs for topic0 on address from block `from` to the
+// current head in besuLogsMaxRange windows. It returns the logs plus the last
+// block the scan covered: every window names an explicit numeric toBlock the
+// node answered for, so unlike "latest" the caller may safely resume from
+// there. On ANY error nothing is returned and the cursor value passed in is
+// handed back -- advancing past a window whose logs the caller never
+// processed would drop those packets permanently.
+func (b *besuClient) logsSince(ctx context.Context, address, topic0 string, from uint64) ([]rawLog, uint64, error) {
+	headRaw, err := b.call(ctx, "eth_blockNumber", []any{})
+	if err != nil {
+		return nil, from, err
+	}
+	var headHex string
+	if err := json.Unmarshal(headRaw, &headHex); err != nil {
+		return nil, from, err
+	}
+	head, err := strconv.ParseUint(strings.TrimPrefix(headHex, "0x"), 16, 64)
+	if err != nil {
+		return nil, from, fmt.Errorf("eth_blockNumber %q: %w", headHex, err)
+	}
+	var out []rawLog
+	for start := from; start <= head; start += besuLogsMaxRange {
+		end := start + besuLogsMaxRange - 1
+		if end > head {
+			end = head
+		}
+		res, err := b.call(ctx, "eth_getLogs", []any{map[string]any{
+			"address": address, "fromBlock": fmt.Sprintf("0x%x", start), "toBlock": fmt.Sprintf("0x%x", end), "topics": []any{topic0},
+		}})
+		if err != nil {
+			return nil, from, err
+		}
+		var logs []rawLog
+		if err := json.Unmarshal(res, &logs); err != nil {
+			return nil, from, err
+		}
+		out = append(out, logs...)
+	}
+	if head > from {
+		from = head
+	}
+	return out, from, nil
 }
 
 type writeAck struct {
@@ -80,31 +139,16 @@ func (b *besuClient) sendPackets(ctx context.Context, router, clientID string) (
 	// this, a second client on the same router would have its sequences
 	// relayed as ours. EqualFold because eth_getLogs returns lowercase hex.
 	clientTopic := crypto.Keccak256Hash([]byte(clientID)).Hex()
-	res, err := b.call(ctx, "eth_getLogs", []any{map[string]any{
-		"address": router, "fromBlock": fmt.Sprintf("0x%x", b.lastScanned), "toBlock": "latest", "topics": []any{topic},
-	}})
+	// The cursor advances to the last block logsSince covered; block `covered`
+	// itself is re-scanned next tick (fromBlock is inclusive), which is
+	// harmless -- the caller's receipt check drops duplicates.
+	logs, covered, err := b.logsSince(ctx, router, topic, b.lastScanned)
 	if err != nil {
 		return nil, err
 	}
-	var logs []struct {
-		Topics      []string `json:"topics"`
-		TxHash      string   `json:"transactionHash"`
-		BlockNumber string   `json:"blockNumber"`
-	}
-	if err := json.Unmarshal(res, &logs); err != nil {
-		return nil, err
-	}
+	b.lastScanned = covered
 	out := make([]sendPacket, 0, len(logs))
 	for _, l := range logs {
-		// Advance the scan cursor only to blocks whose logs we actually
-		// received, never to the chain head: eth_blockNumber could name a
-		// block this query did not cover, silently skipping packets. The
-		// last log-bearing block is re-scanned next tick (fromBlock is
-		// inclusive), which is harmless -- the caller's receipt check drops
-		// duplicates -- and an empty result leaves the cursor untouched.
-		if bn, err := strconv.ParseUint(strings.TrimPrefix(l.BlockNumber, "0x"), 16, 64); err == nil && bn > b.lastScanned {
-			b.lastScanned = bn
-		}
 		if len(l.Topics) < 3 || !strings.EqualFold(l.Topics[1], clientTopic) {
 			continue
 		}
@@ -150,27 +194,15 @@ func (b *besuClient) writeAcks(ctx context.Context, router, clientID string) ([]
 		"WriteAcknowledgement(string,uint256,(uint64,string,string,uint64,(string,string,string,string,bytes)[]),bytes[])",
 	)).Hex()
 	clientTopic := crypto.Keccak256Hash([]byte(clientID)).Hex()
-	res, err := b.call(ctx, "eth_getLogs", []any{map[string]any{
-		"address": router, "fromBlock": fmt.Sprintf("0x%x", b.ackScanned), "toBlock": "latest", "topics": []any{topic},
-	}})
+	// Cursor discipline mirrors sendPackets: advance to the last block the
+	// chunked scan covered, re-scanning that block next tick.
+	logs, covered, err := b.logsSince(ctx, router, topic, b.ackScanned)
 	if err != nil {
 		return nil, err
 	}
-	var logs []struct {
-		Topics      []string `json:"topics"`
-		Data        string   `json:"data"`
-		BlockNumber string   `json:"blockNumber"`
-	}
-	if err := json.Unmarshal(res, &logs); err != nil {
-		return nil, err
-	}
+	b.ackScanned = covered
 	out := make([]writeAck, 0, len(logs))
 	for _, l := range logs {
-		// Cursor discipline mirrors sendPackets: advance only past blocks whose
-		// logs this query actually returned.
-		if bn, err := strconv.ParseUint(strings.TrimPrefix(l.BlockNumber, "0x"), 16, 64); err == nil && bn > b.ackScanned {
-			b.ackScanned = bn
-		}
 		if len(l.Topics) < 3 || !strings.EqualFold(l.Topics[1], clientTopic) {
 			continue
 		}

@@ -166,6 +166,19 @@ func (d *driver) outbound(ctx context.Context) error {
 			d.doneOut[seq] = true
 			continue
 		}
+		set, err := d.cbdc.commitmentSet(ctx, d.cfg.cbdcCli, seq)
+		if err != nil {
+			return fmt.Errorf("commitment check for seq %d: %w", seq, err)
+		}
+		if !set {
+			// No receipt on Besu AND no commitment here: MsgTimeout already
+			// refunded this packet. It is finished, not pending -- without
+			// this check the daemon retries it every tick forever, and the
+			// attestor (correctly) refuses each attempt because the
+			// commitment it would attest no longer exists.
+			d.doneOut[seq] = true
+			continue
+		}
 		h, err := d.cbdc.latestHeight(ctx)
 		if err != nil {
 			return err
@@ -230,6 +243,18 @@ func (d *driver) inbound(ctx context.Context) error {
 			return fmt.Errorf("receipt check for besu seq %d: %w", p.sequence, err)
 		}
 		if got {
+			d.doneIn[p.sequence] = true
+			continue
+		}
+		set, err := d.besu.commitmentSet(ctx, d.cfg.router, sendCommitmentKey(d.cfg.besuCli, p.sequence))
+		if err != nil {
+			return fmt.Errorf("commitment check for besu seq %d: %w", p.sequence, err)
+		}
+		if !set {
+			// Mirror of the outbound check: no receipt here and no send
+			// commitment on Besu means timeoutPacket already refunded it.
+			// Without this, the daemon re-submits a dead packet every tick
+			// and cbdc-node rejects each with "timeout elapsed".
 			d.doneIn[p.sequence] = true
 			continue
 		}

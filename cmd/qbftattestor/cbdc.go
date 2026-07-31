@@ -130,7 +130,10 @@ func (c *cbdcClient) provenAbsent(ctx context.Context, path []byte, height uint6
 	q.Set("path", `"store/ibc/key"`)
 	q.Set("data", "0x"+hex.EncodeToString(path))
 	q.Set("height", fmt.Sprintf("%d", height))
-	q.Set("prove", "1")
+	// "true", not "1": the RPC's HTTP arg parser decodes prove as a JSON bool
+	// and 500s on a number, which lands in the "node could not answer" branch
+	// below -- every absence request refused, the refund path dead on arrival.
+	q.Set("prove", "true")
 
 	var out struct {
 		Result struct {
