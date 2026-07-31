@@ -27,6 +27,17 @@ func TestEncodeState_MatchesCast(t *testing.T) {
 	require.Equal(t, goldenStateABI, hex.EncodeToString(got))
 }
 
+// The signed state payload is (height, timestamp) and NOTHING else -- no chain
+// id, no client id, no contract address (see the package doc). That is the
+// deployed contract's struct, so it cannot be widened from this side: a
+// well-meaning "fix" that adds a domain field would break on-chain verification
+// for every deployed client. Pinned so that change trips a test, not the rig.
+func TestEncodeState_CarriesNoDomainSeparation(t *testing.T) {
+	got, err := EncodeState(goldenHeight, goldenTimestamp)
+	require.NoError(t, err)
+	require.Len(t, got, 64, "exactly two abi words (height, timestamp); widening breaks the deployed contract")
+}
+
 // The tag is prepended to the INNER HASH, not to the data. Both orderings
 // produce a 32-byte digest and only one of them verifies, so this is pinned
 // rather than left to reading.

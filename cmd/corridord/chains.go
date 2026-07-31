@@ -175,42 +175,68 @@ type txSearch struct {
 				} `json:"events"`
 			} `json:"tx_result"`
 		} `json:"txs"`
+		// total_count is a STRING in CometBFT's JSON, not a number.
+		TotalCount string `json:"total_count"`
 	} `json:"result"`
 }
 
 func (c *cbdcRPC) sendEvents(ctx context.Context, clientID string) (map[uint64]string, error) {
-	q := url.Values{}
-	q.Set("query", fmt.Sprintf("\"send_packet.packet_source_client='%s'\"", clientID))
-	q.Set("per_page", "100")
-	var out txSearch
-	if err := c.get(ctx, "/tx_search?"+q.Encode(), &out); err != nil {
-		return nil, err
-	}
+	// tx_search caps per_page at 100 and serves page 1 by default, so a single
+	// query silently truncates once the chain has more than 100 matching txs:
+	// packets past the cap would never be relayed, funds staying escrowed with
+	// nothing logged. Page through until total_count txs are accounted for.
+	const perPage = 100
 	res := map[uint64]string{}
-	for _, tx := range out.Result.Txs {
-		for _, ev := range tx.TxResult.Events {
-			if ev.Type != "send_packet" {
-				continue
-			}
-			var seq uint64
-			var pkt string
-			for _, a := range ev.Attributes {
-				switch a.Key {
-				case "packet_sequence":
-					seq, _ = strconv.ParseUint(a.Value, 10, 64)
-				case "encoded_packet_hex":
-					pkt = a.Value
+	fetched := 0
+	for page := 1; ; page++ {
+		q := url.Values{}
+		q.Set("query", fmt.Sprintf("\"send_packet.packet_source_client='%s'\"", clientID))
+		q.Set("per_page", strconv.Itoa(perPage))
+		q.Set("page", strconv.Itoa(page))
+		var out txSearch
+		if err := c.get(ctx, "/tx_search?"+q.Encode(), &out); err != nil {
+			return nil, err
+		}
+		for _, tx := range out.Result.Txs {
+			for _, ev := range tx.TxResult.Events {
+				if ev.Type != "send_packet" {
+					continue
+				}
+				var seq uint64
+				var pkt string
+				for _, a := range ev.Attributes {
+					switch a.Key {
+					case "packet_sequence":
+						seq, _ = strconv.ParseUint(a.Value, 10, 64)
+					case "encoded_packet_hex":
+						pkt = a.Value
+					}
+				}
+				if seq != 0 && pkt != "" {
+					res[seq] = pkt
 				}
 			}
-			if seq != 0 && pkt != "" {
-				res[seq] = pkt
-			}
+		}
+		fetched += len(out.Result.Txs)
+		total, err := strconv.Atoi(out.Result.TotalCount)
+		if err != nil {
+			return nil, fmt.Errorf("tx_search total_count %q: %w", out.Result.TotalCount, err)
+		}
+		// A short or empty page also terminates: trusting total_count alone
+		// would spin forever against a server that misreports it high.
+		if fetched >= total || len(out.Result.Txs) < perPage {
+			break
 		}
 	}
 	return res, nil
 }
 
-func (c *cbdcRPC) pendingSequences(ctx context.Context, clientID string) ([]uint64, error) {
+// allSentSequences returns EVERY sequence this client has ever sent, not a
+// "pending" set: nothing here filters against outstanding commitments, and on
+// this rig acks are never relayed so commitments never clear anyway. The
+// caller's receipt check is what separates delivered from undelivered -- the
+// honest name keeps the monotonic growth from reading like a filtering bug.
+func (c *cbdcRPC) allSentSequences(ctx context.Context, clientID string) ([]uint64, error) {
 	evs, err := c.sendEvents(ctx, clientID)
 	if err != nil {
 		return nil, err

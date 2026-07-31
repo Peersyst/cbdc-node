@@ -133,7 +133,7 @@ func (d *driver) tick(ctx context.Context) error {
 // outbound moves cbdc-node -> Besu. There is no proof to fetch: the sidecar
 // attests, and the light client checks signatures.
 func (d *driver) outbound(ctx context.Context) error {
-	seqs, err := d.cbdc.pendingSequences(ctx, d.cfg.cbdcCli)
+	seqs, err := d.cbdc.allSentSequences(ctx, d.cfg.cbdcCli)
 	if err != nil {
 		return err
 	}

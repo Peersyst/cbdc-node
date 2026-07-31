@@ -19,6 +19,25 @@
 // the digest as a plain sha256 of the data with no domain tag, and the packet path
 // hash as sha256. The deployed contract uses the tag byte above and keccak256 for
 // the path. The contract is authoritative; the design doc is not.
+//
+// SECURITY: THE SIGNED PAYLOAD CARRIES NO DOMAIN SEPARATION.
+//
+// StateAttestation is {height, timestamp} and PacketAttestation is {height,
+// packets} -- no chain id, no client id, no verifying contract address. A
+// signature is therefore valid against ANY AttestationLightClient whose
+// attestor set contains the key: reuse the key on a second corridor, or against
+// a redeployed client, and attestations cross-replay. Worse, because two chains
+// disagree on the timestamp at a given height number, a cross-replayed state
+// attestation is itself a permanent-freeze trigger.
+//
+// This is a property of the deployed contract, not of this code: the verifier
+// abi.decodes the signed bytes into its OWN structs, so widening them here just
+// breaks on-chain verification (see TestEncodeState_CarriesNoDomainSeparation).
+// cmd/qbftattestor mitigates at the process level -- it binds one key to one
+// configured target and refuses to start if the node's reported chain id does
+// not match its configuration -- but that is a mitigation, not a fix. The real
+// fix is an upstream struct change (or a different light client), and until
+// then every (key, client) pair must be unique per corridor and per deployment.
 package attestor
 
 import (

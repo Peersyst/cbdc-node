@@ -102,6 +102,26 @@ func (c *cbdcClient) commitment(ctx context.Context, path []byte, height uint64)
 	return zero, nil
 }
 
+// network reports the chain id the node itself claims (/status ->
+// node_info.network), so startup can refuse a node that is not the chain this
+// process was configured to attest.
+func (c *cbdcClient) network(ctx context.Context) (string, error) {
+	var out struct {
+		Result struct {
+			NodeInfo struct {
+				Network string `json:"network"`
+			} `json:"node_info"`
+		} `json:"result"`
+	}
+	if err := c.get(ctx, "/status", &out); err != nil {
+		return "", err
+	}
+	if out.Result.NodeInfo.Network == "" {
+		return "", fmt.Errorf("node reported no network in /status")
+	}
+	return out.Result.NodeInfo.Network, nil
+}
+
 // latestHeight reports the head this node has actually seen.
 func (c *cbdcClient) latestHeight(ctx context.Context) (uint64, error) {
 	var out struct {

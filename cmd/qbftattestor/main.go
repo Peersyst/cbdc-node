@@ -41,6 +41,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
@@ -89,6 +90,14 @@ func main() {
 		clientID = flag.String("client-id", "qbftclient-0", "cbdc-node client id packets are sent from")
 		keyHex   = flag.String("key", "", "attestor secp256k1 private key hex (or ATTESTOR_KEY env)")
 		grpcAddr = flag.String("grpc", "127.0.0.1:8091", "AggregatorService gRPC address, as upstream cosmos-to-eth expects")
+		// The signed payload carries no domain separation (see the attestor
+		// package doc), so nothing in the signature binds it to one chain or
+		// one light client -- the only binding is this process configuration.
+		// All three are therefore required, not defaulted: a sidecar that does
+		// not know its one legitimate target must not start.
+		cbdcChainID = flag.String("cbdc-chain-id", "", "cosmos chain id this process attests (required, checked against the node)")
+		lightCli    = flag.String("light-client", "", "AttestationLightClient address this key signs for (required)")
+		besuChainID = flag.Uint64("besu-chain-id", 0, "EVM chain id the light client lives on (required)")
 	)
 	flag.Parse()
 
@@ -102,6 +111,9 @@ func main() {
 	if k == "" {
 		log.Fatal("attestor key required: -key or ATTESTOR_KEY")
 	}
+	if *cbdcChainID == "" || *lightCli == "" || *besuChainID == 0 {
+		log.Fatal("required: -cbdc-chain-id -light-client -besu-chain-id (signatures carry no domain separation; this binding is all there is)")
+	}
 	key, err := crypto.HexToECDSA(trim0x(k))
 	if err != nil {
 		log.Fatalf("bad key: %v", err)
@@ -114,8 +126,22 @@ func main() {
 		seen:   map[uint64]uint64{},
 	}
 
+	// A signature from this key verifies against any client trusting it, so a
+	// sidecar pointed at the wrong node signs freely and nothing downstream
+	// notices. Check the one thing that CAN be checked before signing anything:
+	// that the node really is the configured chain. This is what catches a
+	// re-genesis under a new id or a -cbdc-rpc pointed at the wrong network.
+	network, err := s.chain.network(context.Background())
+	if err != nil {
+		log.Fatalf("cannot verify chain id against %s: %v", *rpc, err)
+	}
+	if network != *cbdcChainID {
+		log.Fatalf("refusing to start: configured -cbdc-chain-id %q but node at %s reports %q", *cbdcChainID, *rpc, network)
+	}
+
 	log.Printf("attestor %s", crypto.PubkeyToAddress(key.PublicKey))
 	log.Printf("verifying against %s, signing for client %s", *rpc, *clientID)
+	log.Printf("bound to chain %s (confirmed by node), attesting for light client %s on EVM chain %d", *cbdcChainID, *lightCli, *besuChainID)
 	log.Printf("listening on %s", *listen)
 
 	if *grpcAddr != "" {
