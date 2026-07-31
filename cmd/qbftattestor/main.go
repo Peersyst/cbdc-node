@@ -22,9 +22,22 @@
 // FREEZE SAFETY
 //
 // Signing two different timestamps for one height freezes the client
-// permanently, with no unfreeze. This process therefore remembers every height
-// it has attested and refuses to sign a second, different timestamp for it --
-// even across a restart it re-derives from the chain, which is deterministic.
+// permanently, with no unfreeze. This process remembers every height it has
+// attested and refuses to sign a second, different timestamp for it.
+//
+// 🔴 THE GUARD IS NOT SUFFICIENT, AND THIS COMMENT PREVIOUSLY CLAIMED OTHERWISE.
+// `seen` is in memory only. It starts EMPTY on every restart -- there is no
+// re-derivation from the chain, despite an earlier version of this comment
+// saying so. The map therefore protects nothing in the one scenario that
+// matters: cbdc-node is re-genesised (local-node.sh does `rm -rf $HOMEDIR`, so
+// this is the routine workflow), heights repeat with new timestamps, and a
+// restarted sidecar signs the new one against a light client that still holds
+// the old. That freezes the client permanently and strands the escrow.
+//
+// What actually protects the rig today is CometBFT's per-height determinism,
+// not this map -- and determinism is exactly what a re-genesis breaks. The real
+// fix is to bind attestations to a chain identity (chain-id or genesis hash) so
+// a re-genesis cannot collide, rather than to persist the map.
 package main
 
 import (

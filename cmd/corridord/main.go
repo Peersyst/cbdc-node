@@ -140,7 +140,13 @@ func (d *driver) outbound(ctx context.Context) error {
 		if d.doneOut[seq] {
 			continue
 		}
-		if recvd, _ := d.besu.packetReceived(ctx, d.cfg.router, d.cfg.besuCli, seq); recvd {
+		recvd, err := d.besu.packetReceived(ctx, d.cfg.router, d.cfg.besuCli, seq)
+		if err != nil {
+			// Genuinely fail closed: skip this tick rather than assume
+			// "not delivered", which is the redelivery loop.
+			return fmt.Errorf("receipt check for seq %d: %w", seq, err)
+		}
+		if recvd {
 			d.doneOut[seq] = true
 			continue
 		}
@@ -191,7 +197,11 @@ func (d *driver) inbound(ctx context.Context) error {
 		if d.doneIn[p.sequence] {
 			continue
 		}
-		if got, _ := d.cbdc.packetReceived(ctx, d.cfg.cbdcCli, p.sequence); got {
+		got, err := d.cbdc.packetReceived(ctx, d.cfg.cbdcCli, p.sequence)
+		if err != nil {
+			return fmt.Errorf("receipt check for besu seq %d: %w", p.sequence, err)
+		}
+		if got {
 			d.doneIn[p.sequence] = true
 			continue
 		}
