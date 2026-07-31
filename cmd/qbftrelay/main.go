@@ -53,6 +53,8 @@ func main() {
 		targetAt    = flag.Uint64("target-height", 0, "height to prove the packet at; 0 means the packet's own height is unknown, so this is required")
 		packetHex   = flag.String("packet-hex", "", "encoded packet from the counterparty's send event")
 		timeoutMode = flag.Bool("as-timeout", false, "build a MsgTimeout instead of a MsgRecvPacket. NB: not named -timeout, which the testing package already registers as a duration in any binary that links it: proves the packet receipt is ABSENT on the counterparty, which refunds the escrow on this chain")
+		ackMode     = flag.Bool("as-ack", false, "build a MsgAcknowledgement instead of a MsgRecvPacket: proves the counterparty wrote an ack for a packet THIS chain sent, which clears the commitment here (and refunds on an error ack)")
+		ackHex      = flag.String("ack-hex", "", "raw application acknowledgement bytes (hex), i.e. one element of the counterparty WriteAcknowledgement event's acknowledgements array -- NOT the protobuf Acknowledgement wrapper; required with -as-ack")
 		signer      = flag.String("signer", "", "bech32 address that will sign on cbdc-node")
 		evmChain    = flag.Uint64("evm-chain-id", 1449999, "cbdc-node EVM chain id, for the tx encoding config")
 		gasLimit    = flag.Uint64("gas", 2_000_000, "gas limit for the generated tx")
@@ -63,6 +65,14 @@ func main() {
 	if *clientID == "" || *contract == "" || *packetHex == "" || *signer == "" || *trustedAt == 0 || *targetAt == 0 {
 		fmt.Fprintln(os.Stderr, "client-id, contract, trusted-height, target-height, packet-hex and signer are all required")
 		flag.Usage()
+		os.Exit(2)
+	}
+	if *timeoutMode && *ackMode {
+		fmt.Fprintln(os.Stderr, "-as-timeout and -as-ack are mutually exclusive: a packet is either refunded or acknowledged, never both")
+		os.Exit(2)
+	}
+	if *ackMode && *ackHex == "" {
+		fmt.Fprintln(os.Stderr, "-as-ack requires -ack-hex (the raw app acknowledgement from the counterparty's WriteAcknowledgement event)")
 		os.Exit(2)
 	}
 
@@ -77,6 +87,8 @@ func main() {
 		gasLimit: *gasLimit,
 		out:      *out,
 		timeout:  *timeoutMode,
+		ack:      *ackMode,
+		ackHex:   *ackHex,
 	}
 
 	if err := run(context.Background(), cfg, *packetHex); err != nil {
@@ -96,6 +108,8 @@ type config struct {
 	gasLimit uint64
 	out      string
 	timeout  bool
+	ack      bool
+	ackHex   string
 }
 
 func run(ctx context.Context, cfg config, packetHex string) error {
@@ -144,22 +158,38 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 		return err
 	}
 
-	// Two directions, two proofs. A receive proves the commitment is PRESENT in the
-	// counterparty's store; a timeout proves the receipt is ABSENT, which is what
-	// entitles this chain to refund its own escrow. The receipt is keyed by the
-	// packet's DESTINATION client, because that is the store it would have been
-	// written into.
+	// Three message kinds, three proofs. A receive proves the commitment is PRESENT
+	// in the counterparty's store; a timeout proves the receipt is ABSENT, which is
+	// what entitles this chain to refund its own escrow; an ack proves the
+	// acknowledgement is PRESENT, which clears this chain's commitment for a packet
+	// the counterparty received. Receipt and ack are both keyed by the packet's
+	// DESTINATION client, because that is the store they were written into.
 	var (
 		proof *types.StorageProof
 		final sdk.Msg
 	)
-	if cfg.timeout {
+	switch {
+	case cfg.timeout:
 		proof, err = p.PacketReceiptProof(ctx, packet.DestinationClient, packet.Sequence, cfg.target)
 		if err != nil {
 			return err
 		}
 		final, err = msgs.Timeout(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
-	} else {
+	case cfg.ack:
+		ackBz, decErr := hex.DecodeString(cfg.ackHex)
+		if decErr != nil {
+			return fmt.Errorf("decode ack hex: %w", decErr)
+		}
+		proof, err = p.PacketAckProof(ctx, packet.DestinationClient, packet.Sequence, cfg.target)
+		if err != nil {
+			return err
+		}
+		// The wire form is the RAW app ack; ibc-go recomputes the commitment
+		// (sha256(0x02 || sha256(ack))) itself and checks the proof against it,
+		// so a wrong ack fails verification rather than clearing the commitment.
+		ack := channeltypesv2.Acknowledgement{AppAcknowledgements: [][]byte{ackBz}}
+		final, err = msgs.Acknowledgement(encCfg.Codec, packet, ack, proof, cfg.target, cfg.signer)
+	default:
 		proof, err = p.PacketCommitmentProof(ctx, packet.SourceClient, packet.Sequence, cfg.target)
 		if err != nil {
 			return err

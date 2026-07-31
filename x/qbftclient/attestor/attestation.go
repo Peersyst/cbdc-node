@@ -162,11 +162,10 @@ func PacketProof(key *ecdsa.PrivateKey, height uint64, packets []PacketCompact) 
 	return EncodeProof(data, [][]byte{sig})
 }
 
-// CommitmentPath returns the full ICS-24 commitment path for a packet:
-// sourceClient || 0x01 || be64(sequence). The spoke's registered merkle prefix
-// is a single EMPTY element, so this is exactly what the light client hashes.
-func CommitmentPath(sourceClient string, sequence uint64) []byte {
-	p := append([]byte(sourceClient), 0x01)
+// ics24Path assembles clientID || kind || be64(sequence), the layout shared by
+// all three packet stores (ICS24Host.sol uses the same abi.encodePacked shape).
+func ics24Path(clientID string, kind byte, sequence uint64) []byte {
+	p := append([]byte(clientID), kind)
 	var be [8]byte
 	for i := 0; i < 8; i++ {
 		be[7-i] = byte(sequence >> (8 * i))
@@ -174,7 +173,48 @@ func CommitmentPath(sourceClient string, sequence uint64) []byte {
 	return append(p, be[:]...)
 }
 
+// CommitmentPath returns the full ICS-24 commitment path for a packet:
+// sourceClient || 0x01 || be64(sequence). The spoke's registered merkle prefix
+// is a single EMPTY element, so this is exactly what the light client hashes.
+func CommitmentPath(sourceClient string, sequence uint64) []byte {
+	return ics24Path(sourceClient, 0x01, sequence)
+}
+
 // PathHash is the value that goes in PacketCompact.Path.
 func PathHash(sourceClient string, sequence uint64) [32]byte {
 	return common.BytesToHash(crypto.Keccak256(CommitmentPath(sourceClient, sequence)))
+}
+
+// ReceiptPath returns the full ICS-24 receipt path for a packet:
+// destClient || 0x02 || be64(sequence). Kind 2, NOT the kind 1 commitment
+// path: the receipt is written by the packet's DESTINATION, keyed by the
+// destination's client id, and its ABSENCE is what a timeout attests. Hashing
+// the commitment path here would attest non-membership of a key the router
+// never checks, so the timeout would simply not verify -- but the mirror
+// mistake (kind 2 where kind 1 belongs) would attest a zero commitment for a
+// packet that exists, which is why the kind byte is not a parameter.
+func ReceiptPath(destClient string, sequence uint64) []byte {
+	return ics24Path(destClient, 0x02, sequence)
+}
+
+// ReceiptPathHash is the value that goes in PacketCompact.Path for a
+// non-membership attestation. The contract accepts a timeout only if this
+// exact hash appears in the attested set with Commitment == bytes32(0)
+// (AttestationLightClient.verifyNonMembership).
+func ReceiptPathHash(destClient string, sequence uint64) [32]byte {
+	return common.BytesToHash(crypto.Keccak256(ReceiptPath(destClient, sequence)))
+}
+
+// AckPath returns the full ICS-24 acknowledgement path for a packet:
+// destClient || 0x03 || be64(sequence). Written by the packet's DESTINATION
+// when it receives; proving it as an ordinary membership is what lets the
+// source chain's router clear the packet commitment (ackPacket).
+func AckPath(destClient string, sequence uint64) []byte {
+	return ics24Path(destClient, 0x03, sequence)
+}
+
+// AckPathHash is the value that goes in PacketCompact.Path for an
+// acknowledgement membership attestation.
+func AckPathHash(destClient string, sequence uint64) [32]byte {
+	return common.BytesToHash(crypto.Keccak256(AckPath(destClient, sequence)))
 }

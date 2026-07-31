@@ -37,6 +37,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	channeltypesv2 "github.com/cosmos/ibc-go/v10/modules/core/04-channel/v2/types"
 )
 
 type config struct {
@@ -87,6 +89,8 @@ func main() {
 		cbdc:     &cbdcRPC{rpc: cfg.cbdcRPC},
 		doneOut:  map[uint64]bool{},
 		doneIn:   map[uint64]bool{},
+		ackedOut: map[uint64]bool{},
+		ackedIn:  map[uint64]bool{},
 		attested: map[uint64]bool{},
 	}
 
@@ -117,6 +121,8 @@ type driver struct {
 
 	doneOut  map[uint64]bool // cbdc-node sequences already delivered on Besu
 	doneIn   map[uint64]bool // Besu sequences already delivered on cbdc-node
+	ackedOut map[uint64]bool // cbdc-node sequences whose Besu ack reached cbdc-node
+	ackedIn  map[uint64]bool // Besu sequences whose cbdc-node ack reached Besu
 	attested map[uint64]bool // heights already pushed to the light client
 }
 
@@ -126,6 +132,15 @@ func (d *driver) tick(ctx context.Context) error {
 	}
 	if err := d.inbound(ctx); err != nil {
 		log.Printf("inbound: %v", err)
+	}
+	// Acks run after deliveries: each ack pass depends on the receive the
+	// packet passes just made, so ordering them this way usually closes the
+	// loop within one tick instead of two.
+	if err := d.ackOutbound(ctx); err != nil {
+		log.Printf("ack-outbound: %v", err)
+	}
+	if err := d.ackInbound(ctx); err != nil {
+		log.Printf("ack-inbound: %v", err)
 	}
 	return nil
 }
@@ -156,16 +171,8 @@ func (d *driver) outbound(ctx context.Context) error {
 			return err
 		}
 		// The commitment must be visible at the height we attest.
-		if !d.attested[h] {
-			proof, err := d.askAttestor(ctx, "/attest/state", map[string]any{"height": h})
-			if err != nil {
-				return fmt.Errorf("attest state %d: %w", h, err)
-			}
-			if err := d.besu.send(ctx, d.cfg.senderPK, d.cfg.lightCli, "updateClient(bytes)", proof); err != nil {
-				return fmt.Errorf("updateClient %d: %w", h, err)
-			}
-			d.attested[h] = true
-			log.Printf("outbound: client advanced to cbdc height %d", h)
+		if err := d.advanceTo(ctx, h); err != nil {
+			return err
 		}
 		proof, err := d.askAttestor(ctx, "/attest/packet", map[string]any{"height": h, "sequences": []uint64{seq}})
 		if err != nil {
@@ -185,6 +192,26 @@ func (d *driver) outbound(ctx context.Context) error {
 		d.doneOut[seq] = true
 		log.Printf("outbound: delivered cbdc packet seq=%d at height=%d", seq, h)
 	}
+	return nil
+}
+
+// advanceTo pushes a state attestation for height h to the light client once
+// per height. Everything proved by attestation -- packet membership, ack
+// membership, receipt absence -- verifies against the trusted timestamp at its
+// proof height, so this must land first.
+func (d *driver) advanceTo(ctx context.Context, h uint64) error {
+	if d.attested[h] {
+		return nil
+	}
+	proof, err := d.askAttestor(ctx, "/attest/state", map[string]any{"height": h})
+	if err != nil {
+		return fmt.Errorf("attest state %d: %w", h, err)
+	}
+	if err := d.besu.send(ctx, d.cfg.senderPK, d.cfg.lightCli, "updateClient(bytes)", proof); err != nil {
+		return fmt.Errorf("updateClient %d: %w", h, err)
+	}
+	d.attested[h] = true
+	log.Printf("light client advanced to cbdc height %d", h)
 	return nil
 }
 
@@ -213,6 +240,116 @@ func (d *driver) inbound(ctx context.Context) error {
 		log.Printf("inbound: delivered besu packet seq=%d", p.sequence)
 	}
 	return nil
+}
+
+// ackOutbound returns acknowledgements for cbdc->besu packets. The ack was
+// written on Besu at receive time, but cbdc-node's send commitment stays set --
+// with the escrow behind it -- until a MsgAcknowledgement delivers the ack
+// back. Ordinary MPT proof of the ack path, same trust path as inbound.
+func (d *driver) ackOutbound(ctx context.Context) error {
+	acks, err := d.besu.writeAcks(ctx, d.cfg.router, d.cfg.besuCli)
+	if err != nil {
+		return err
+	}
+	for _, wa := range acks {
+		if d.ackedOut[wa.sequence] {
+			continue
+		}
+		set, err := d.cbdc.commitmentSet(ctx, d.cfg.cbdcCli, wa.sequence)
+		if err != nil {
+			// Fail closed: without the commitment we cannot tell whether the
+			// ack is still needed, and guessing either way misbehaves.
+			return fmt.Errorf("commitment check for seq %d: %w", wa.sequence, err)
+		}
+		if !set {
+			d.ackedOut[wa.sequence] = true
+			continue
+		}
+		pkt, err := d.cbdc.packetHex(ctx, d.cfg.cbdcCli, wa.sequence)
+		if err != nil {
+			return fmt.Errorf("packet %d: %w", wa.sequence, err)
+		}
+		if err := d.deliverToCbdc(ctx, wa.sequence, pkt, "-as-ack", "-ack-hex", hex.EncodeToString(wa.ack)); err != nil {
+			return fmt.Errorf("relay ack for seq %d: %w", wa.sequence, err)
+		}
+		d.ackedOut[wa.sequence] = true
+		log.Printf("ack-outbound: cleared cbdc commitment seq=%d", wa.sequence)
+	}
+	return nil
+}
+
+// ackInbound returns acknowledgements for besu->cbdc packets: cbdc-node wrote
+// the ack when it received, and the send commitment on Besu -- the entry
+// holding the escrow -- stays set until ackPacket sees a membership proof of
+// that ack. This is the leg whose absence left Besu commitments set for
+// packets cbdc-node had already received AND acknowledged.
+func (d *driver) ackInbound(ctx context.Context) error {
+	evs, err := d.cbdc.ackEvents(ctx, d.cfg.cbdcCli)
+	if err != nil {
+		return err
+	}
+	for seq, ev := range evs {
+		if d.ackedIn[seq] {
+			continue
+		}
+		set, err := d.besu.commitmentSet(ctx, d.cfg.router, sendCommitmentKey(d.cfg.besuCli, seq))
+		if err != nil {
+			return fmt.Errorf("commitment check for besu seq %d: %w", seq, err)
+		}
+		if !set {
+			// Already acked or timed out; either way the escrow entry is gone.
+			d.ackedIn[seq] = true
+			continue
+		}
+		// The event carries the protobuf Acknowledgement WRAPPER; the router
+		// expects the raw app ack and recomputes the commitment from it, so
+		// submitting the wrong layer fails verification rather than clearing.
+		rawAck, err := appAck(ev.ackHex)
+		if err != nil {
+			return fmt.Errorf("ack for seq %d: %w", seq, err)
+		}
+		h, err := d.cbdc.latestHeight(ctx)
+		if err != nil {
+			return err
+		}
+		// The ack must be visible at the height we attest.
+		if err := d.advanceTo(ctx, h); err != nil {
+			return err
+		}
+		proof, err := d.askAttestor(ctx, "/attest/ack", map[string]any{"height": h, "sequences": []uint64{seq}})
+		if err != nil {
+			return fmt.Errorf("attest ack %d: %w", seq, err)
+		}
+		tuple, err := solidityTuple(ev.packetHex)
+		if err != nil {
+			return fmt.Errorf("convert packet %d: %w", seq, err)
+		}
+		if err := d.besu.ackPacket(ctx, d.cfg.senderPK, d.cfg.router, tuple, rawAck, proof, h); err != nil {
+			return fmt.Errorf("ackPacket %d: %w", seq, err)
+		}
+		d.ackedIn[seq] = true
+		log.Printf("ack-inbound: cleared besu commitment seq=%d at height=%d", seq, h)
+	}
+	return nil
+}
+
+// appAck unwraps the protobuf Acknowledgement that cbdc-node's
+// write_acknowledgement event carries into the single raw app ack
+// ICS26Router.ackPacket expects. The distinction matters: the on-chain ack
+// commitment hashes the raw acks, so the wrapper bytes would never verify.
+func appAck(ackHex string) ([]byte, error) {
+	raw, err := hex.DecodeString(ackHex)
+	if err != nil {
+		return nil, fmt.Errorf("bad ack hex: %w", err)
+	}
+	var ack channeltypesv2.Acknowledgement
+	if err := ack.Unmarshal(raw); err != nil {
+		return nil, fmt.Errorf("unmarshal acknowledgement: %w", err)
+	}
+	if len(ack.AppAcknowledgements) != 1 {
+		return nil, fmt.Errorf("expected exactly 1 app ack (single-payload rig), got %d", len(ack.AppAcknowledgements))
+	}
+	return ack.AppAcknowledgements[0], nil
 }
 
 func (d *driver) askAttestor(ctx context.Context, path string, body map[string]any) ([]byte, error) {

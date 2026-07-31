@@ -193,6 +193,8 @@ func main() {
 
 	http.HandleFunc("/attest/state", s.attestState)
 	http.HandleFunc("/attest/packet", s.attestPacket)
+	http.HandleFunc("/attest/ack", s.attestAck)
+	http.HandleFunc("/attest/absence", s.attestAbsence)
 	http.HandleFunc("/address", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]string{"address": crypto.PubkeyToAddress(key.PublicKey).Hex()})
 	})
@@ -271,6 +273,127 @@ func (s *server) attestPacket(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("attested %d packet(s) at height=%d", len(packets), req.Height)
 	writeJSON(w, map[string]any{"height": req.Height, "proof": "0x" + hex.EncodeToString(proof)})
+}
+
+// attestAck signs a membership claim for the ACKNOWLEDGEMENT path (kind 3):
+// that cbdc-node wrote an ack for a packet it received. The spoke's router
+// verifies it in ackPacket, which is what finally clears the send commitment
+// (and with it the escrow hold) for a delivered packet. Same discipline as
+// attestPacket: the caller supplies sequences, the ack commitment is read from
+// our own node, and an ABSENT ack is an error, never a zero.
+func (s *server) attestAck(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Height   uint64   `json:"height"`
+		Sequence []uint64 `json:"sequences"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Height == 0 || len(req.Sequence) == 0 {
+		http.Error(w, "height and sequences required", http.StatusBadRequest)
+		return
+	}
+
+	packets := make([]attestor.PacketCompact, 0, len(req.Sequence))
+	for _, seq := range req.Sequence {
+		// The ack is keyed by the packet's DESTINATION client, which for a
+		// packet received on cbdc-node is the same client id this process is
+		// configured with -- both corridor directions share qbftclient-0 on
+		// the cbdc-node side.
+		path := attestor.AckPath(s.client, seq)
+		commitment, err := s.chain.commitment(r.Context(), path, req.Height)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("cannot verify ack %d at height %d: %v", seq, req.Height, err), http.StatusBadGateway)
+			return
+		}
+		packets = append(packets, attestor.PacketCompact{
+			Path:       attestor.AckPathHash(s.client, seq),
+			Commitment: commitment,
+		})
+	}
+
+	proof, err := attestor.PacketProof(s.key, req.Height, packets)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("attested %d ack(s) at height=%d", len(packets), req.Height)
+	writeJSON(w, map[string]any{"height": req.Height, "proof": "0x" + hex.EncodeToString(proof)})
+}
+
+// attestAbsence signs a NON-membership claim: that no receipt exists for a
+// sequence at a height. This is the most dangerous signature this process can
+// produce. A membership attestation gone wrong mints at most a voucher the
+// chain state backs; an absence attestation gone wrong -- signing "never
+// received" about a packet that WAS received -- releases the counterparty's
+// escrow while the recipient keeps the funds. So everything here is built to
+// refuse: the sidecar queries the receipt path itself (kind 2, keyed by this
+// side's client id -- NOT the kind 1 commitment path), and provenAbsent
+// accepts nothing short of the node positively proving absence at exactly the
+// requested height. "The node did not show a value" is never enough.
+//
+// Is absence at one height even safe to attest, when the packet could be
+// received LATER? Yes, but only together with the timeout check the contract
+// performs, and it is worth spelling out why the pieces interlock:
+//
+//   - verifyNonMembership returns the trusted timestamp at the proof height,
+//     and the router requires it to be >= the packet's timeoutTimestamp
+//     before refunding (ICS26Router.timeoutPacket).
+//   - cbdc-node refuses to receive a packet whose timeout has passed
+//     (ibc-go recvPacket: currentTimestamp >= timeoutTimestamp is rejected),
+//     and block time is monotonic.
+//
+// So if the refund goes through, block time at the attested height had already
+// passed the timeout, which means every later block is also past it and the
+// receipt can never legally appear. Absence then really is permanent.
+//
+// What this process CANNOT enforce is the ts >= timeout comparison itself:
+// the packet's timeout lives in the packet body on the spoke, outside this
+// sidecar's one trust anchor, and an attacker-supplied copy of it would be
+// worthless. The comparison therefore stays on-chain, evaluated against the
+// same timestamp this process attests via /attest/state -- one trust base,
+// checked where both inputs are authentic. Signing absence at a too-early
+// height is thereby harmless: the router rejects the timeout, and nothing
+// in the signature can be repurposed as a membership claim (a zero
+// commitment never equals a real one in verifyMembership).
+func (s *server) attestAbsence(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Height   uint64   `json:"height"`
+		Sequence []uint64 `json:"sequences"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Height == 0 || len(req.Sequence) == 0 {
+		http.Error(w, "height and sequences required", http.StatusBadRequest)
+		return
+	}
+
+	// The block must exist on our node before its state is worth asking about,
+	// and its time is what the router will compare against the packet timeout,
+	// so return it: a caller can see BEFORE submitting whether the timeout has
+	// actually passed at this height instead of burning gas to find out.
+	ts, err := s.chain.blockTimeSeconds(r.Context(), req.Height)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("cannot verify height %d: %v", req.Height, err), http.StatusBadGateway)
+		return
+	}
+
+	packets := make([]attestor.PacketCompact, 0, len(req.Sequence))
+	for _, seq := range req.Sequence {
+		path := attestor.ReceiptPath(s.client, seq)
+		if err := s.chain.provenAbsent(r.Context(), path, req.Height); err != nil {
+			http.Error(w, fmt.Sprintf("REFUSING to attest absence of receipt %d at height %d: %v", seq, req.Height, err), http.StatusBadGateway)
+			return
+		}
+		// Commitment stays the zero value: {receiptPathHash, bytes32(0)} is
+		// exactly what verifyNonMembership demands for a timeout.
+		packets = append(packets, attestor.PacketCompact{
+			Path: attestor.ReceiptPathHash(s.client, seq),
+		})
+	}
+
+	proof, err := attestor.PacketProof(s.key, req.Height, packets)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("attested ABSENCE of %d receipt(s) at height=%d ts=%d", len(packets), req.Height, ts)
+	writeJSON(w, map[string]any{"height": req.Height, "timestamp": ts, "proof": "0x" + hex.EncodeToString(proof)})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

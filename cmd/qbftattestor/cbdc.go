@@ -102,6 +102,68 @@ func (c *cbdcClient) commitment(ctx context.Context, path []byte, height uint64)
 	return zero, nil
 }
 
+// provenAbsent returns nil only when cbdc-node has POSITIVELY shown that no
+// value exists at path as of height. This backs the timeout attestation --
+// the signature that releases the counterparty's escrow -- so every ambiguous
+// outcome must land on the error side. The trap is that "no value" is the
+// natural result of half a dozen failures that prove nothing: the SDK's IAVL
+// store answers a query for a PRUNED OR NONEXISTENT version with code 0 and
+// an empty value (only the log mentions the missing version), which without
+// countermeasures is byte-for-byte identical to genuine absence.
+//
+// The countermeasure is prove=1. With proving requested, the store must build
+// an absence proof from the tree at exactly that version, and rootmulti turns
+// "version not available" into a hard error (non-zero code) instead of an
+// empty success. So the acceptance test is: code 0, AND the response echoes
+// the height we asked about, AND proof ops are present -- the node did the
+// work of proving absence, we are not inferring it from silence. We do not
+// verify the IAVL proof itself: the node is our own trust anchor (the same
+// one every membership attestation reads), and what prove=1 buys is the
+// disambiguation, not extra trust.
+func (c *cbdcClient) provenAbsent(ctx context.Context, path []byte, height uint64) error {
+	// height 0 means "latest" to the RPC, and prove=1 is rejected below height
+	// 2 anyway; a floating height must never anchor an absence claim.
+	if height < 2 {
+		return fmt.Errorf("refusing to attest absence at height %d: absence is only meaningful at a fixed height above 1", height)
+	}
+	q := url.Values{}
+	q.Set("path", `"store/ibc/key"`)
+	q.Set("data", "0x"+hex.EncodeToString(path))
+	q.Set("height", fmt.Sprintf("%d", height))
+	q.Set("prove", "1")
+
+	var out struct {
+		Result struct {
+			Response struct {
+				Value    string `json:"value"`
+				Code     int    `json:"code"`
+				Log      string `json:"log"`
+				Height   string `json:"height"`
+				ProofOps *struct {
+					Ops []json.RawMessage `json:"ops"`
+				} `json:"proofOps"`
+			} `json:"response"`
+		} `json:"result"`
+	}
+	if err := c.get(ctx, "/abci_query?"+q.Encode(), &out); err != nil {
+		return fmt.Errorf("node could not answer, which proves nothing: %w", err)
+	}
+	resp := out.Result.Response
+	if resp.Code != 0 {
+		return fmt.Errorf("abci query failed (code %d): %s -- a failed query is not absence", resp.Code, resp.Log)
+	}
+	if resp.Height != fmt.Sprintf("%d", height) {
+		return fmt.Errorf("node answered for height %s, not the requested %d -- refusing to attest absence at a height the node did not evaluate", resp.Height, height)
+	}
+	if resp.ProofOps == nil || len(resp.ProofOps.Ops) == 0 {
+		return fmt.Errorf("node returned no proof ops for height %d -- an unproven empty answer is indistinguishable from a pruned or missing version, refusing", height)
+	}
+	if resp.Value != "" {
+		return fmt.Errorf("a value EXISTS at that path and height -- the packet was received; attesting its absence would release escrow that must not be released")
+	}
+	return nil
+}
+
 // blockHash returns a block's hash (/block -> result.block_id.hash).
 //
 // Block 1's hash is the chain-INSTANCE identity the re-genesis check records:

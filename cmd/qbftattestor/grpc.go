@@ -55,9 +55,17 @@ func (a *aggregatorServer) GetAttestations(ctx context.Context, req *pb.GetAttes
 		return nil, err
 	}
 
-	// req.Packets carries the ICS-24 commitment paths to attest. We hash them
-	// ourselves and read each commitment from our own node -- a caller cannot
-	// smuggle in a commitment value.
+	// req.Packets carries the ICS-24 paths to attest (any kind -- commitment
+	// or ack -- since the value is read from our own node either way). We hash
+	// them ourselves and read each commitment from our own store -- a caller
+	// cannot smuggle in a commitment value.
+	//
+	// ABSENCE (timeout) attestation is deliberately NOT reachable here: the
+	// upstream GetAttestationsRequest has no field that could distinguish
+	// "attest this value" from "attest there is no value", and inferring the
+	// latter from an empty store read is exactly the bug class the absence
+	// path must avoid. HTTP's /attest/absence, where the intent is explicit,
+	// is the only absence surface.
 	compacts := make([]attestor.PacketCompact, 0, len(req.GetPackets()))
 	for _, path := range req.GetPackets() {
 		commitment, err := a.s.chain.commitment(ctx, path, height)

@@ -100,6 +100,28 @@ func TestCommitmentPath_Layout(t *testing.T) {
 		"must be sourceClient || 0x01 || be64(sequence)")
 }
 
+// Receipt and ack paths differ from the commitment path ONLY in the kind byte
+// (0x02 and 0x03 vs 0x01). The goldens pin all three: a swapped kind would
+// attest the wrong store -- worst case a zero commitment for a receipt that
+// exists -- while every byte around it stays plausible.
+func TestReceiptPath_Layout(t *testing.T) {
+	got := ReceiptPath("qbftclient-0", 1)
+	require.Equal(t, "71626674636c69656e742d30020000000000000001", hex.EncodeToString(got),
+		"must be destClient || 0x02 || be64(sequence)")
+}
+
+func TestAckPath_Layout(t *testing.T) {
+	got := AckPath("qbftclient-0", 1)
+	require.Equal(t, "71626674636c69656e742d30030000000000000001", hex.EncodeToString(got),
+		"must be destClient || 0x03 || be64(sequence)")
+}
+
+func TestPathKinds_AreDistinct(t *testing.T) {
+	require.NotEqual(t, PathHash("c", 1), ReceiptPathHash("c", 1))
+	require.NotEqual(t, ReceiptPathHash("c", 1), AckPathHash("c", 1),
+		"one hash serving two stores would let a membership attest stand in for a non-membership")
+}
+
 func TestPacketProof_RoundTrips(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
