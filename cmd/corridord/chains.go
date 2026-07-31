@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 // Both clients shell out to cast/cbdcd for anything that signs or proves.
@@ -87,7 +89,9 @@ func (b *besuClient) packetReceived(ctx context.Context, router, clientID string
 	out, err := run(ctx, "cast", "call", "-r", b.rpc, router,
 		"getCommitment(bytes32)(bytes32)", receiptCommitmentKey(clientID, seq))
 	if err != nil {
-		return false, nil
+		// Fail CLOSED: an unreachable node must not be read as "not yet
+		// delivered", which would redeliver on every tick.
+		return false, fmt.Errorf("receipt check failed, refusing to assume: %w", err)
 	}
 	return !strings.Contains(out, "0x0000000000000000000000000000000000000000000000000000000000000000"), nil
 }
@@ -235,8 +239,13 @@ func receiptPath(clientID string, seq uint64) []byte {
 	return append(p, be[:]...)
 }
 
+// receiptCommitmentKey is what ICS26Router.getCommitment expects: the KECCAK256
+// of the receipt path, not the path itself. Passing the raw path returns zero
+// for every packet, which silently turns the "already delivered?" check into
+// "always redeliver" -- the defect this replaces. Redelivery was caught only by
+// IBC's own replay protection, which is not a design.
 func receiptCommitmentKey(clientID string, seq uint64) string {
-	return "0x" + hex.EncodeToString(receiptPath(clientID, seq))
+	return crypto.Keccak256Hash(receiptPath(clientID, seq)).Hex()
 }
 
 // solidityTuple converts a protobuf packet into the tuple cast needs, using the
