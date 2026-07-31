@@ -189,7 +189,7 @@ func (d *driver) outbound(ctx context.Context) error {
 
 // inbound moves Besu -> cbdc-node. Real MPT proofs, no attestation involved.
 func (d *driver) inbound(ctx context.Context) error {
-	packets, err := d.besu.sendPackets(ctx, d.cfg.router)
+	packets, err := d.besu.sendPackets(ctx, d.cfg.router, d.cfg.besuCli)
 	if err != nil {
 		return err
 	}

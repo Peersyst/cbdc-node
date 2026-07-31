@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +20,14 @@ import (
 // That is deliberate: this daemon owns orchestration, not custody, and the
 // proving tools are the ones already exercised against the live rig.
 
-type besuClient struct{ rpc string }
+type besuClient struct {
+	rpc string
+
+	// lastScanned is the highest block a SendPacket log has been seen in.
+	// Subsequent eth_getLogs queries start here instead of 0, so the scan
+	// window stops growing with chain length.
+	lastScanned uint64
+}
 
 type sendPacket struct {
 	sequence uint64
@@ -52,26 +61,41 @@ func (b *besuClient) call(ctx context.Context, method string, params any) (json.
 	return out.Result, nil
 }
 
-// sendPackets lists SendPacket events emitted by the router.
-func (b *besuClient) sendPackets(ctx context.Context, router string) ([]sendPacket, error) {
+// sendPackets lists SendPacket events emitted by the router for clientID.
+func (b *besuClient) sendPackets(ctx context.Context, router, clientID string) ([]sendPacket, error) {
 	// keccak256("SendPacket(string,uint256,(uint64,string,string,uint64,(string,string,string,string,bytes)[]))")
 	const topic = "0xab3a4458a269be61dfa43faa33aa7b1f5d570716f83ad078bc2ba5dab039abae"
+	// A string indexed parameter is stored as the KECCAK256 of the string, so
+	// Topics[1] must be matched against the hash of our client id -- without
+	// this, a second client on the same router would have its sequences
+	// relayed as ours. EqualFold because eth_getLogs returns lowercase hex.
+	clientTopic := crypto.Keccak256Hash([]byte(clientID)).Hex()
 	res, err := b.call(ctx, "eth_getLogs", []any{map[string]any{
-		"address": router, "fromBlock": "0x0", "toBlock": "latest", "topics": []any{topic},
+		"address": router, "fromBlock": fmt.Sprintf("0x%x", b.lastScanned), "toBlock": "latest", "topics": []any{topic},
 	}})
 	if err != nil {
 		return nil, err
 	}
 	var logs []struct {
-		Topics []string `json:"topics"`
-		TxHash string   `json:"transactionHash"`
+		Topics      []string `json:"topics"`
+		TxHash      string   `json:"transactionHash"`
+		BlockNumber string   `json:"blockNumber"`
 	}
 	if err := json.Unmarshal(res, &logs); err != nil {
 		return nil, err
 	}
 	out := make([]sendPacket, 0, len(logs))
 	for _, l := range logs {
-		if len(l.Topics) < 3 {
+		// Advance the scan cursor only to blocks whose logs we actually
+		// received, never to the chain head: eth_blockNumber could name a
+		// block this query did not cover, silently skipping packets. The
+		// last log-bearing block is re-scanned next tick (fromBlock is
+		// inclusive), which is harmless -- the caller's receipt check drops
+		// duplicates -- and an empty result leaves the cursor untouched.
+		if bn, err := strconv.ParseUint(strings.TrimPrefix(l.BlockNumber, "0x"), 16, 64); err == nil && bn > b.lastScanned {
+			b.lastScanned = bn
+		}
+		if len(l.Topics) < 3 || !strings.EqualFold(l.Topics[1], clientTopic) {
 			continue
 		}
 		seq, err := strconv.ParseUint(strings.TrimPrefix(l.Topics[2], "0x"), 16, 64)
@@ -288,7 +312,16 @@ func (d *driver) relayInbound(ctx context.Context, p sendPacket) error {
 	_ = json.Unmarshal(head, &hexHead)
 	target, _ := strconv.ParseUint(strings.TrimPrefix(hexHead, "0x"), 16, 64)
 
-	unsigned := fmt.Sprintf("/tmp/corridord-recv-%d.json", p.sequence)
+	// alice's key gets applied to whatever sits at the unsigned path, so it
+	// must not be a predictable name in world-writable /tmp -- a local user
+	// could pre-create a symlink or swap the file between write and sign. A
+	// fresh 0700 dir per invocation closes that.
+	dir, err := os.MkdirTemp("", "corridord-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	unsigned := filepath.Join(dir, fmt.Sprintf("recv-%d.json", p.sequence))
 	if _, err := run(ctx, "go", "run", "./cmd/qbftrelay",
 		"-besu-rpc", d.cfg.besuRPC, "-contract", d.cfg.router, "-client-id", d.cfg.cbdcCli,
 		"-packet-hex", pkt, "-trusted-height", strconv.FormatUint(trusted, 10),
