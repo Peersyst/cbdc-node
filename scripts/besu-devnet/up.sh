@@ -95,8 +95,8 @@ docker run -d --name "$CONTAINER" \
   --host-allowlist="*" \
   --rpc-http-cors-origins="*" \
   --min-gas-price=0 \
-  --bonsai-historical-block-limit=10000 \
-  --bonsai-trie-logs-pruning-window-size=20000 \
+  --bonsai-historical-block-limit=43200 \
+  --bonsai-trie-logs-pruning-window-size=44000 \
   >/dev/null
 
 echo "container: $CONTAINER   rpc: http://127.0.0.1:$RPC_PORT   chainId: $CHAIN_ID"
