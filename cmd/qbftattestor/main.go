@@ -41,7 +41,6 @@
 package main
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
@@ -65,7 +64,23 @@ type server struct {
 
 	mu   sync.Mutex
 	seen map[uint64]uint64 // height -> timestamp already attested
+	// lowWater is the oldest height still in `seen`. Everything below it has
+	// been evicted and is no longer guarded.
+	lowWater uint64
 }
+
+// seenLimit bounds `seen`, which would otherwise grow by one entry per attested
+// height forever.
+//
+// ⚠️ Eviction is not free: an evicted height is no longer guarded, so a second,
+// conflicting attestation for it would be signed and would freeze the client.
+// That is acceptable only because the guard is already known to be insufficient
+// (it is in-memory and empty after a restart -- see the package doc), and
+// because heights are attested in roughly increasing order, so evicted heights
+// are ones the corridor has long moved past. The real fix is to bind
+// attestations to a chain identity so a repeated height cannot collide at all,
+// which makes this map unnecessary rather than merely bounded.
+const seenLimit = 100_000
 
 func main() {
 	var (
@@ -147,6 +162,7 @@ func (s *server) attestState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.seen[req.Height] = ts
+	s.evictLocked()
 	s.mu.Unlock()
 
 	proof, err := attestor.StateProof(s.key, req.Height, ts)
@@ -206,9 +222,29 @@ func trim0x(s string) string {
 	return s
 }
 
+// evictLocked drops the oldest guarded heights once the map exceeds seenLimit.
+// Caller must hold s.mu.
+func (s *server) evictLocked() {
+	if len(s.seen) <= seenLimit {
+		return
+	}
+	for h := range s.seen {
+		if s.lowWater == 0 || h < s.lowWater {
+			s.lowWater = h
+		}
+	}
+	for h := range s.seen {
+		if len(s.seen) <= seenLimit {
+			break
+		}
+		if h <= s.lowWater {
+			delete(s.seen, h)
+		}
+	}
+	log.Printf("seen map trimmed to %d entries; heights at or below %d are NO LONGER freeze-guarded", len(s.seen), s.lowWater)
+}
+
 // keccakPath hashes a full ICS-24 path for PacketCompact.Path.
 func keccakPath(path []byte) [32]byte {
 	return common.BytesToHash(crypto.Keccak256(path))
 }
-
-var _ = context.Background

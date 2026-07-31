@@ -46,10 +46,6 @@ type PacketCompact struct {
 }
 
 var (
-	uint64Ty, _ = abi.NewType("uint64", "", nil)
-	bytesTy, _  = abi.NewType("bytes", "", nil)
-	bytesArrTy, _ = abi.NewType("bytes[]", "", nil)
-
 	stateTupleTy, _ = abi.NewType("tuple", "", []abi.ArgumentMarshaling{
 		{Name: "height", Type: "uint64"},
 		{Name: "timestamp", Type: "uint64"},

@@ -49,6 +49,7 @@ func (a *aggregatorServer) GetAttestations(ctx context.Context, req *pb.GetAttes
 			height, prev, ts)
 	}
 	a.s.seen[height] = ts
+	a.s.evictLocked()
 	a.s.mu.Unlock()
 
 	stateData, err := attestor.EncodeState(height, ts)

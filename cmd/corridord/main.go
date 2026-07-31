@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -226,9 +227,12 @@ func (d *driver) askAttestor(ctx context.Context, path string, body map[string]a
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg := make([]byte, 512)
-		n, _ := resp.Body.Read(msg)
-		return nil, fmt.Errorf("attestor refused (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg[:n])))
+		// io.ReadAll, not a single Read: a bare Read returns whatever one
+		// chunk happens to hold, so a refusal explaining WHY the attestor
+		// declined could be truncated to nothing useful. Capped so a
+		// misbehaving endpoint cannot stream unboundedly.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		return nil, fmt.Errorf("attestor refused (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	var out struct {
 		Proof string `json:"proof"`
