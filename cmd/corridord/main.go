@@ -1,0 +1,242 @@
+// Command corridord drives the cbdc-node <-> Besu corridor automatically.
+//
+// SCOPE, AND WHAT THIS IS NOT
+//
+// DEC-18 names cosmos/ibc-relayer as the corridor driver and DEC-27 puts driver
+// work in v2. This is neither: it is a first-party daemon for the v1 rig, built
+// because the decided path needs three components that do not exist yet -- the
+// cmd/qbftproofapi shim, proof-api running cosmos-to-eth in Attested mode, and
+// relay-request submission in cbdc-issuer, since cosmos/ibc-relayer has no event
+// loop of its own.
+//
+// Treat this as a rig tool. It is not a production relayer: no persistence, no
+// retry budget, no fee management, no crash-resume.
+//
+// KEY CUSTODY
+//
+// This process holds NO attestor key. It asks the sidecar to attest, and the
+// sidecar independently verifies against cbdc-node before signing. It also holds
+// no cbdc-node key: the inbound leg emits an UNSIGNED tx and invokes the chain's
+// own tooling to sign it, which is the boundary DEC-7 draws -- nothing we ship
+// signs anything.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+)
+
+type config struct {
+	besuRPC   string
+	cbdcRPC   string
+	attestor  string
+	router    string
+	lightCli  string
+	cbdcCli   string // qbftclient-0
+	besuCli   string // client-1
+	evmChain  uint64
+	signer    string
+	cbdcHome  string
+	cbdcChain string
+	keyName   string
+	senderPK  string
+	interval  time.Duration
+}
+
+func main() {
+	cfg := config{}
+	flag.StringVar(&cfg.besuRPC, "besu-rpc", "http://127.0.0.1:8645", "Besu JSON-RPC")
+	flag.StringVar(&cfg.cbdcRPC, "cbdc-rpc", "http://127.0.0.1:26657", "cbdc-node Tendermint RPC")
+	flag.StringVar(&cfg.attestor, "attestor", "http://127.0.0.1:8090", "attestor sidecar")
+	flag.StringVar(&cfg.router, "router", "", "ICS26Router address on Besu")
+	flag.StringVar(&cfg.lightCli, "light-client", "", "AttestationLightClient address on Besu")
+	flag.StringVar(&cfg.cbdcCli, "cbdc-client", "qbftclient-0", "client id on cbdc-node")
+	flag.StringVar(&cfg.besuCli, "besu-client", "client-1", "client id on Besu")
+	flag.Uint64Var(&cfg.evmChain, "evm-chain-id", 5040000, "cbdc-node EVM chain id for tx encoding")
+	flag.StringVar(&cfg.signer, "signer", "", "bech32 signer on cbdc-node")
+	flag.StringVar(&cfg.cbdcHome, "cbdc-home", "", "cbdcd home directory")
+	flag.StringVar(&cfg.cbdcChain, "cbdc-chain-id", "cbdc-honduras_5040000-1", "cosmos chain id")
+	flag.StringVar(&cfg.keyName, "key-name", "alice", "cbdcd keyring key that signs inbound txs")
+	flag.StringVar(&cfg.senderPK, "besu-key", "", "Besu private key that pays gas (holds no attestor power)")
+	flag.DurationVar(&cfg.interval, "interval", 3*time.Second, "poll interval")
+	flag.Parse()
+
+	if cfg.router == "" || cfg.lightCli == "" || cfg.signer == "" || cfg.cbdcHome == "" || cfg.senderPK == "" {
+		log.Fatal("required: -router -light-client -signer -cbdc-home -besu-key")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	d := &driver{
+		cfg:      cfg,
+		besu:     &besuClient{rpc: cfg.besuRPC},
+		cbdc:     &cbdcRPC{rpc: cfg.cbdcRPC},
+		doneOut:  map[uint64]bool{},
+		doneIn:   map[uint64]bool{},
+		attested: map[uint64]bool{},
+	}
+
+	log.Printf("corridord: %s <-> %s", cfg.cbdcChain, cfg.besuRPC)
+	log.Printf("  inbound  besu(%s) -> cbdc(%s)   via QBFT light client + MPT proof", cfg.besuCli, cfg.cbdcCli)
+	log.Printf("  outbound cbdc(%s) -> besu(%s)   via attestor sidecar at %s", cfg.cbdcCli, cfg.besuCli, cfg.attestor)
+	log.Printf("  holding no attestor key and no cbdc-node key")
+
+	t := time.NewTicker(cfg.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			log.Print("shutting down")
+			return
+		case <-t.C:
+			if err := d.tick(ctx); err != nil {
+				log.Printf("tick: %v", err)
+			}
+		}
+	}
+}
+
+type driver struct {
+	cfg  config
+	besu *besuClient
+	cbdc *cbdcRPC
+
+	doneOut  map[uint64]bool // cbdc-node sequences already delivered on Besu
+	doneIn   map[uint64]bool // Besu sequences already delivered on cbdc-node
+	attested map[uint64]bool // heights already pushed to the light client
+}
+
+func (d *driver) tick(ctx context.Context) error {
+	if err := d.outbound(ctx); err != nil {
+		log.Printf("outbound: %v", err)
+	}
+	if err := d.inbound(ctx); err != nil {
+		log.Printf("inbound: %v", err)
+	}
+	return nil
+}
+
+// outbound moves cbdc-node -> Besu. There is no proof to fetch: the sidecar
+// attests, and the light client checks signatures.
+func (d *driver) outbound(ctx context.Context) error {
+	seqs, err := d.cbdc.pendingSequences(ctx, d.cfg.cbdcCli)
+	if err != nil {
+		return err
+	}
+	for _, seq := range seqs {
+		if d.doneOut[seq] {
+			continue
+		}
+		if recvd, _ := d.besu.packetReceived(ctx, d.cfg.router, d.cfg.besuCli, seq); recvd {
+			d.doneOut[seq] = true
+			continue
+		}
+		h, err := d.cbdc.latestHeight(ctx)
+		if err != nil {
+			return err
+		}
+		// The commitment must be visible at the height we attest.
+		if !d.attested[h] {
+			proof, err := d.askAttestor(ctx, "/attest/state", map[string]any{"height": h})
+			if err != nil {
+				return fmt.Errorf("attest state %d: %w", h, err)
+			}
+			if err := d.besu.send(ctx, d.cfg.senderPK, d.cfg.lightCli, "updateClient(bytes)", proof); err != nil {
+				return fmt.Errorf("updateClient %d: %w", h, err)
+			}
+			d.attested[h] = true
+			log.Printf("outbound: client advanced to cbdc height %d", h)
+		}
+		proof, err := d.askAttestor(ctx, "/attest/packet", map[string]any{"height": h, "sequences": []uint64{seq}})
+		if err != nil {
+			return fmt.Errorf("attest packet %d: %w", seq, err)
+		}
+		packetHex, err := d.cbdc.packetHex(ctx, d.cfg.cbdcCli, seq)
+		if err != nil {
+			return fmt.Errorf("packet %d: %w", seq, err)
+		}
+		tuple, err := solidityTuple(packetHex)
+		if err != nil {
+			return fmt.Errorf("convert packet %d: %w", seq, err)
+		}
+		if err := d.besu.recvPacket(ctx, d.cfg.senderPK, d.cfg.router, tuple, proof, h); err != nil {
+			return fmt.Errorf("recvPacket %d: %w", seq, err)
+		}
+		d.doneOut[seq] = true
+		log.Printf("outbound: delivered cbdc packet seq=%d at height=%d", seq, h)
+	}
+	return nil
+}
+
+// inbound moves Besu -> cbdc-node. Real MPT proofs, no attestation involved.
+func (d *driver) inbound(ctx context.Context) error {
+	packets, err := d.besu.sendPackets(ctx, d.cfg.router)
+	if err != nil {
+		return err
+	}
+	for _, p := range packets {
+		if d.doneIn[p.sequence] {
+			continue
+		}
+		if got, _ := d.cbdc.packetReceived(ctx, d.cfg.cbdcCli, p.sequence); got {
+			d.doneIn[p.sequence] = true
+			continue
+		}
+		if err := d.relayInbound(ctx, p); err != nil {
+			return fmt.Errorf("relay besu seq %d: %w", p.sequence, err)
+		}
+		d.doneIn[p.sequence] = true
+		log.Printf("inbound: delivered besu packet seq=%d", p.sequence)
+	}
+	return nil
+}
+
+func (d *driver) askAttestor(ctx context.Context, path string, body map[string]any) ([]byte, error) {
+	b, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.cfg.attestor+path, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg := make([]byte, 512)
+		n, _ := resp.Body.Read(msg)
+		return nil, fmt.Errorf("attestor refused (%d): %s", resp.StatusCode, strings.TrimSpace(string(msg[:n])))
+	}
+	var out struct {
+		Proof string `json:"proof"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return hex.DecodeString(strings.TrimPrefix(out.Proof, "0x"))
+}
+
+// run shells out. Used for the two operations this daemon deliberately does not
+// own: building the MPT proof (qbftrelay) and signing on cbdc-node (cbdcd).
+func run(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return out.String(), fmt.Errorf("%s: %v: %s", name, err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}

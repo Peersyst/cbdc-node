@@ -3,7 +3,9 @@
 # declare bash explicitly -- without this it runs under /bin/sh, which is dash on
 # Debian-based images and fails on those constructs.
 
-CHAINID="cbdc_1449999-1"
+# Overridable so the DEC-47 pilot network (cbdc-honduras_5040000-1) can be stood up
+# without touching the devnet default, which DEC-23 leaves at cbdc_1449999-1.
+CHAINID="${CHAINID:-cbdc_1449999-1}"
 MONIKER="localnet"
 # Remember to change to other types of keyring like 'file' in-case exposing to outside world,
 # otherwise your balance will be wiped quickly
@@ -12,7 +14,7 @@ KEYRING="test"
 KEYALGO="eth_secp256k1"
 LOGLEVEL="info"
 # Set dedicated home directory for the evmosd instance
-HOMEDIR="$PWD/.cbdcd"
+HOMEDIR="${HOMEDIR:-$PWD/.cbdcd}"
 # to trace evm
 #TRACE="--trace"
 TRACE=""
@@ -140,6 +142,14 @@ if [[ $1 == "pending" ]]; then
 		# Don't enable memiavl by default
 		grep -q -F '[memiavl]' "$APP_TOML" && sed -i '/\[memiavl\]/,/^\[/ s/enable = true/enable = false/' "$APP_TOML"
 	fi
+
+# Genesis is final at this point. Denom metadata must be seeded HERE: ibc-go only
+# synthesises voucher metadata if none exists, and x/bank has no MsgSetDenomMetadata,
+# so post-genesis there is no way to correct it (see scripts/seed-voucher-metadata.sh).
+if [ -n "${SKIP_START:-}" ]; then
+	echo "SKIP_START set -- genesis ready at $GENESIS, not starting"
+	exit 0
+fi
 
 bin/cbdcd start \
 	--metrics "$TRACE" \
