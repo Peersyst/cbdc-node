@@ -102,6 +102,28 @@ func (c *cbdcClient) commitment(ctx context.Context, path []byte, height uint64)
 	return zero, nil
 }
 
+// blockHash returns a block's hash (/block -> result.block_id.hash).
+//
+// Block 1's hash is the chain-INSTANCE identity the re-genesis check records:
+// it changes on every re-genesis (genesis time and app hash feed it) even when
+// the chain id is reused, which the /status network field cannot detect.
+func (c *cbdcClient) blockHash(ctx context.Context, height uint64) (string, error) {
+	var out struct {
+		Result struct {
+			BlockID struct {
+				Hash string `json:"hash"`
+			} `json:"block_id"`
+		} `json:"result"`
+	}
+	if err := c.get(ctx, fmt.Sprintf("/block?height=%d", height), &out); err != nil {
+		return "", err
+	}
+	if out.Result.BlockID.Hash == "" {
+		return "", fmt.Errorf("height %d not found on this node", height)
+	}
+	return out.Result.BlockID.Hash, nil
+}
+
 // network reports the chain id the node itself claims (/status ->
 // node_info.network), so startup can refuse a node that is not the chain this
 // process was configured to attest.

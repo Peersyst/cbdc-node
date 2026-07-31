@@ -40,17 +40,11 @@ func (a *aggregatorServer) GetAttestations(ctx context.Context, req *pb.GetAttes
 	}
 
 	// Same freeze guard as the HTTP path. Two different timestamps for one
-	// height is terminal, so refuse rather than let a caller induce it.
-	a.s.mu.Lock()
-	if prev, ok := a.s.seen[height]; ok && prev != ts {
-		a.s.mu.Unlock()
-		return nil, fmt.Errorf(
-			"refusing: already attested height %d as %d, now reading %d -- signing both would freeze the client permanently",
-			height, prev, ts)
+	// height is terminal, so refuse rather than let a caller induce it. The
+	// record is durable before anything is signed (see guard in state.go).
+	if err := a.s.guard(height, ts); err != nil {
+		return nil, err
 	}
-	a.s.seen[height] = ts
-	a.s.evictLocked()
-	a.s.mu.Unlock()
 
 	stateData, err := attestor.EncodeState(height, ts)
 	if err != nil {

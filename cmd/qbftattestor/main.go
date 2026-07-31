@@ -22,22 +22,27 @@
 // FREEZE SAFETY
 //
 // Signing two different timestamps for one height freezes the client
-// permanently, with no unfreeze. This process remembers every height it has
-// attested and refuses to sign a second, different timestamp for it.
+// permanently, with no unfreeze. Binding the signature itself to a chain
+// identity is not possible -- the payload is {height, timestamp} and the
+// deployed contract abi.decodes it into its own struct (see the attestor
+// package doc) -- so the guard is process-side, in two layers:
 //
-// 🔴 THE GUARD IS NOT SUFFICIENT, AND THIS COMMENT PREVIOUSLY CLAIMED OTHERWISE.
-// `seen` is in memory only. It starts EMPTY on every restart -- there is no
-// re-derivation from the chain, despite an earlier version of this comment
-// saying so. The map therefore protects nothing in the one scenario that
-// matters: cbdc-node is re-genesised (local-node.sh does `rm -rf $HOMEDIR`, so
-// this is the routine workflow), heights repeat with new timestamps, and a
-// restarted sidecar signs the new one against a light client that still holds
-// the old. That freezes the client permanently and strands the escrow.
+//  1. Every (height, timestamp) this process attests is appended to a log
+//     under -state-dir and fsync'd BEFORE the signature is produced, and
+//     reloaded at startup. Durable before signing, never after: a crash
+//     between signing and recording would leave a signature the guard has
+//     forgotten. In memory only, the guard protected nothing across a
+//     restart, which is exactly when it was needed.
 //
-// What actually protects the rig today is CometBFT's per-height determinism,
-// not this map -- and determinism is exactly what a re-genesis breaks. The real
-// fix is to bind attestations to a chain identity (chain-id or genesis hash) so
-// a re-genesis cannot collide, rather than to persist the map.
+//  2. The hash of block 1 is recorded at first run and compared on every
+//     start. A re-genesis (local-node.sh does `rm -rf $HOMEDIR`, so it is the
+//     routine dev workflow) restarts heights from 1 with new timestamps while
+//     keeping the chain id, so the /status chain-id check below cannot see
+//     it -- but block 1's hash changes. On mismatch this process refuses to
+//     start, because a restarted sidecar with a wiped or empty log would
+//     happily re-sign height N against a light client that still holds the
+//     old timestamp. -reset-state is the explicit escape hatch for when the
+//     light client has ALSO been redeployed.
 package main
 
 import (
@@ -45,6 +50,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -65,22 +71,26 @@ type server struct {
 
 	mu   sync.Mutex
 	seen map[uint64]uint64 // height -> timestamp already attested
-	// lowWater is the oldest height still in `seen`. Everything below it has
-	// been evicted and is no longer guarded.
+	// seenLog is the durable backing for `seen`: append-only, fsync'd before
+	// any signature is produced (see state.go).
+	seenLog *os.File
+	// seenCap bounds `seen` in memory (seenLimit in production; tests shrink it).
+	seenCap int
+	// lowWater is the highest height evicted from `seen`. At or below it,
+	// absence from the map proves nothing, so guard refuses to sign.
 	lowWater uint64
 }
 
-// seenLimit bounds `seen`, which would otherwise grow by one entry per attested
-// height forever.
+// seenLimit bounds the in-memory `seen` map, which would otherwise grow by one
+// entry per attested height forever.
 //
-// ⚠️ Eviction is not free: an evicted height is no longer guarded, so a second,
-// conflicting attestation for it would be signed and would freeze the client.
-// That is acceptable only because the guard is already known to be insufficient
-// (it is in-memory and empty after a restart -- see the package doc), and
-// because heights are attested in roughly increasing order, so evicted heights
-// are ones the corridor has long moved past. The real fix is to bind
-// attestations to a chain identity so a repeated height cannot collide at all,
-// which makes this map unnecessary rather than merely bounded.
+// Eviction no longer un-guards a height: guard REFUSES anything at or below
+// the eviction low-water mark instead of signing it unchecked, because absence
+// from the map proves nothing there and the append-only log has no index to
+// consult. A refusal cannot freeze the client; an unchecked signature can.
+// The durable log itself is never trimmed -- at ~30 bytes per attested height
+// it costs a few MB per hundred thousand heights, cheap next to what it
+// protects, and trimming it would silently narrow the restart guarantee.
 const seenLimit = 100_000
 
 func main() {
@@ -98,6 +108,8 @@ func main() {
 		cbdcChainID = flag.String("cbdc-chain-id", "", "cosmos chain id this process attests (required, checked against the node)")
 		lightCli    = flag.String("light-client", "", "AttestationLightClient address this key signs for (required)")
 		besuChainID = flag.Uint64("besu-chain-id", 0, "EVM chain id the light client lives on (required)")
+		stateDir    = flag.String("state-dir", "", "directory for the durable freeze-guard state (required)")
+		reset       = flag.Bool("reset-state", false, "DANGEROUS: discard the recorded chain identity and attested-height log; only valid when the light client has been redeployed")
 	)
 	flag.Parse()
 
@@ -114,16 +126,20 @@ func main() {
 	if *cbdcChainID == "" || *lightCli == "" || *besuChainID == 0 {
 		log.Fatal("required: -cbdc-chain-id -light-client -besu-chain-id (signatures carry no domain separation; this binding is all there is)")
 	}
+	if *stateDir == "" {
+		log.Fatal("required: -state-dir (the freeze guard must survive restarts; see the package doc)")
+	}
 	key, err := crypto.HexToECDSA(trim0x(k))
 	if err != nil {
 		log.Fatalf("bad key: %v", err)
 	}
 
 	s := &server{
-		key:    key,
-		chain:  &cbdcClient{rpc: *rpc},
-		client: *clientID,
-		seen:   map[uint64]uint64{},
+		key:     key,
+		chain:   &cbdcClient{rpc: *rpc},
+		client:  *clientID,
+		seen:    map[uint64]uint64{},
+		seenCap: seenLimit,
 	}
 
 	// A signature from this key verifies against any client trusting it, so a
@@ -137,6 +153,29 @@ func main() {
 	}
 	if network != *cbdcChainID {
 		log.Fatalf("refusing to start: configured -cbdc-chain-id %q but node at %s reports %q", *cbdcChainID, *rpc, network)
+	}
+
+	if err := os.MkdirAll(*stateDir, 0o700); err != nil {
+		log.Fatalf("state dir: %v", err)
+	}
+	if *reset {
+		log.Printf("!!! -reset-state: DISCARDING the recorded chain identity and attested-height log in %s", *stateDir)
+		log.Printf("!!! this is safe ONLY if the AttestationLightClient has been redeployed; against the existing client, re-signing repeated heights WILL freeze it permanently")
+		if err := resetState(*stateDir); err != nil {
+			log.Fatalf("reset state: %v", err)
+		}
+	}
+	// The chain-id check above cannot see a re-genesis that reuses the id;
+	// block 1's hash can, so pin the state dir to the chain INSTANCE.
+	b1, err := s.chain.blockHash(context.Background(), 1)
+	if err != nil {
+		log.Fatalf("cannot read block 1 hash from %s (needed for re-genesis detection): %v", *rpc, err)
+	}
+	if err := checkGenesis(*stateDir, *cbdcChainID, b1); err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
+	if err := s.openState(*stateDir); err != nil {
+		log.Fatalf("state: %v", err)
 	}
 
 	log.Printf("attestor %s", crypto.PubkeyToAddress(key.PublicKey))
@@ -179,17 +218,15 @@ func (s *server) attestState(w http.ResponseWriter, r *http.Request) {
 
 	// Freeze guard. Two different timestamps for one height is the only way to
 	// brick the client, and it is unrecoverable, so refuse rather than risk it.
-	s.mu.Lock()
-	if prev, ok := s.seen[req.Height]; ok && prev != ts {
-		s.mu.Unlock()
-		http.Error(w, fmt.Sprintf(
-			"REFUSING: already attested height %d as %d, now reading %d -- signing both would freeze the client permanently",
-			req.Height, prev, ts), http.StatusConflict)
+	// The record is durable before anything is signed (see guard in state.go).
+	if err := s.guard(req.Height, ts); err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, errNotDurable) {
+			status = http.StatusInternalServerError
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
-	s.seen[req.Height] = ts
-	s.evictLocked()
-	s.mu.Unlock()
 
 	proof, err := attestor.StateProof(s.key, req.Height, ts)
 	if err != nil {
@@ -246,28 +283,6 @@ func trim0x(s string) string {
 		return s[2:]
 	}
 	return s
-}
-
-// evictLocked drops the oldest guarded heights once the map exceeds seenLimit.
-// Caller must hold s.mu.
-func (s *server) evictLocked() {
-	if len(s.seen) <= seenLimit {
-		return
-	}
-	for h := range s.seen {
-		if s.lowWater == 0 || h < s.lowWater {
-			s.lowWater = h
-		}
-	}
-	for h := range s.seen {
-		if len(s.seen) <= seenLimit {
-			break
-		}
-		if h <= s.lowWater {
-			delete(s.seen, h)
-		}
-	}
-	log.Printf("seen map trimmed to %d entries; heights at or below %d are NO LONGER freeze-guarded", len(s.seen), s.lowWater)
 }
 
 // keccakPath hashes a full ICS-24 path for PacketCompact.Path.
