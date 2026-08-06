@@ -55,8 +55,14 @@ ok()  { echo "  ok   $*"; }
 # The attestor's own freeze guard cannot save you here: it is a durable log under
 # -state-dir, so two processes sharing a key have no shared guard at all.
 KEY_FP=$(printf '%s' "$ATTESTOR_KEY" | sha256sum | cut -c1-16)
-if prior=$(grep -P "^$KEY_FP\t" "$REGISTRY" 2>/dev/null | head -1); then
-  prior_leg=$(echo "$prior" | cut -f2)
+# Match on grep's own status, not a pipeline's. `grep ... | head` reports HEAD's
+# status, which is 0 even when grep matched nothing, so the branch would be taken
+# on an empty registry and this guard would block every first deployment. It
+# happens to work above only because `pipefail` is set 40 lines up -- too subtle
+# to leave load-bearing.
+prior=$(awk -F'\t' -v fp="$KEY_FP" '$1 == fp { print; exit }' "$REGISTRY" 2>/dev/null)
+if [ -n "$prior" ]; then
+  prior_leg=$(printf '%s' "$prior" | cut -f2)
   [ "$prior_leg" = "$LEG" ] || die "attestor key already bound to leg '$prior_leg'.
   Every (key, client) pair must be unique per corridor AND per deployment.
   Generate a fresh key:  cast wallet new
@@ -75,8 +81,14 @@ fi
 RELAYER_ADDR=$("$CBDCD" keys show "$RELAYER_KEY_NAME" -a --keyring-backend test --home "$CBDC_HOME" 2>/dev/null) \
   || die "no key '$RELAYER_KEY_NAME' in the keyring. Create one PER LEG:
   $CBDCD keys add $RELAYER_KEY_NAME --algo secp256k1 --keyring-backend test --home $CBDC_HOME"
-if used=$(grep -P "\t$RELAYER_ADDR$" "$REGISTRY" 2>/dev/null | grep -v -P "\t$LEG\t" | head -1); then
-  die "relayer account $RELAYER_ADDR is already used by leg '$(echo "$used" | cut -f2)'."
+# awk rather than grep -P: PCRE is a GNU extension, absent on macOS and busybox,
+# and a guard that silently stops working off-Linux is worse than none.
+used_leg=$(awk -F'\t' -v addr="$RELAYER_ADDR" -v leg="$LEG" \
+  '$3 == addr && $2 != leg { print $2; exit }' "$REGISTRY" 2>/dev/null)
+if [ -n "$used_leg" ]; then
+  die "relayer account $RELAYER_ADDR is already used by leg '$used_leg'.
+  Each leg needs its own account, or their transactions collide on the sequence
+  number and the loser is dropped without an error."
 fi
 
 # ── Guard 3: the relayer's key algorithm, and the signer address it implies ───

@@ -171,7 +171,13 @@ poll_besu_to_cbdc() {
 
     advance "$BESU_MARK" "$blk"
   done < <(echo "$logs" | jq -r '.[]? | "\(.blockNumber|ltrimstr("0x")|ascii_downcase) \(.transactionHash) \(.topics[2]|ltrimstr("0x"))"' 2>/dev/null \
-           | while read -r b h s; do echo "$((16#$b)) $h $((16#$s))"; done)
+           | while read -r b h s; do
+               # Skip rather than let $((16#)) abort the loop: one malformed log
+               # entry must not stop the other packets in the batch from being
+               # relayed.
+               [ -n "$b" ] && [ -n "$s" ] || continue
+               echo "$((16#$b)) $h $((16#$s))"
+             done)
 }
 
 log "watching $CBDC_CHAIN <-> $BESU_CHAIN via $PROOF_API"
