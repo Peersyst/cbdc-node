@@ -15,3 +15,6 @@ release/
 
 bin/
 .claude/
+
+# relayer signing keys — never commit
+scripts/corridor/relayer-keys.json

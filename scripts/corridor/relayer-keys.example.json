@@ -1,0 +1,27 @@
+{
+  "_comment": [
+    "Template for the relayer's signing keys. Copy to relayer-keys.json and fill in.",
+    "Keyed by CHAIN ID: the Cosmos chain-id string, and the EVM chain id as a number-string.",
+    "",
+    "The relayer needs its OWN accounts on both chains, not the sender's. Sharing an",
+    "account with whoever initiates transfers causes nonce/sequence contention: two",
+    "processes each track their own counter, collide, and a submission is lost. Seen on",
+    "this corridor -- an ack was silently dropped while its packet had already been",
+    "delivered, leaving a commitment open behind money that had moved.",
+    "",
+    "Get the Cosmos key with:",
+    "  bin/cbdcd keys unsafe-export-eth-key relayer --keyring-backend test --home .cbdcd-rig",
+    "",
+    "relayer-keys.json is gitignored. Never commit a filled-in copy."
+  ],
+  "cbdc_1449999-1": {
+    "name": "Honduras (cbdc-node) relayer",
+    "address": "ethm1skav49ayhurfxcudzw8ghaatshtj3zcp3mpha0",
+    "private_key": "<HEX PRIVATE KEY, NO 0x PREFIX>"
+  },
+  "1337": {
+    "name": "Brazil (Besu) relayer",
+    "address": "0xfe3b557e8fb62b89f4916b721be55ceb828dbd73",
+    "private_key": "<HEX PRIVATE KEY>"
+  }
+}
