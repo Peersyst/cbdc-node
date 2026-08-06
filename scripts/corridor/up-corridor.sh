@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Bring up one corridor leg: cbdc-node <-> a Besu/QBFT chain.
 #
-# Every step below has an irreversible or silent-failure trap behind it, and all
-# of them were hit at least once getting here. The point of this script is that
-# they are hit zero times again -- it refuses to proceed rather than producing a
-# corridor that looks fine and is not.
+# Each step below sits in front of a trap that is either irreversible or silent.
+# The script refuses to proceed rather than producing a corridor that looks fine
+# and is not.
 #
 # What it does NOT do: deploy the contracts. That is
-# contracts/spoke/DeployCorridorHub.s.sol, run from a writable eureka checkout --
+# scripts/corridor/DeployCorridorHub.s.sol, run from a writable eureka checkout --
 # see docs/corridor-deploy-inputs.md for the build recipe, which is not obvious.
 # Pass the addresses it printed in via env.
 #
@@ -55,11 +54,11 @@ ok()  { echo "  ok   $*"; }
 # The attestor's own freeze guard cannot save you here: it is a durable log under
 # -state-dir, so two processes sharing a key have no shared guard at all.
 KEY_FP=$(printf '%s' "$ATTESTOR_KEY" | sha256sum | cut -c1-16)
-# Match on grep's own status, not a pipeline's. `grep ... | head` reports HEAD's
-# status, which is 0 even when grep matched nothing, so the branch would be taken
-# on an empty registry and this guard would block every first deployment. It
-# happens to work above only because `pipefail` is set 40 lines up -- too subtle
-# to leave load-bearing.
+# Decided on the field, not on a pipeline's exit status: `grep ... | head` reports
+# HEAD's status, which is 0 even when grep matched nothing, so an empty registry
+# would take the branch and block every first deployment. Whether that construct
+# works depends on `pipefail` being set far above, which is too subtle to leave
+# load-bearing.
 prior=$(awk -F'\t' -v fp="$KEY_FP" '$1 == fp { print; exit }' "$REGISTRY" 2>/dev/null)
 if [ -n "$prior" ]; then
   prior_leg=$(printf '%s' "$prior" | cut -f2)
@@ -73,11 +72,10 @@ fi
 
 # ── Guard 2: the relayer needs its OWN account, per leg ───────────────────────
 # Two processes signing cbdc-node txs from one account collide on the sequence
-# number, and the loser is silently dropped. Observed twice: once between the
-# sender and the relayer, once between two legs' relayers. Both times a packet
-# was DELIVERED and its acknowledgement lost, leaving the commitment open behind
-# money that had already moved -- the exact state an escrow-only monitor calls
-# settled.
+# number and the loser is dropped without an error. The usual casualty is an
+# acknowledgement whose packet was already delivered, which leaves the commitment
+# open behind money that has moved -- the exact state an escrow-only monitor
+# reports as settled.
 RELAYER_ADDR=$("$CBDCD" keys show "$RELAYER_KEY_NAME" -a --keyring-backend test --home "$CBDC_HOME" 2>/dev/null) \
   || die "no key '$RELAYER_KEY_NAME' in the keyring. Create one PER LEG:
   $CBDCD keys add $RELAYER_KEY_NAME --algo secp256k1 --keyring-backend test --home $CBDC_HOME"
