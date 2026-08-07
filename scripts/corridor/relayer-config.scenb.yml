@@ -1,0 +1,108 @@
+# cosmos/ibc-relayer configuration for the Scenario B corridor.
+#
+# cbdc-honduras (DEC-47 pilot) <-> cbweb3-platform Scenario B hub Besu.
+#
+# This is the Scenario B sibling of relayer-config.yml, which targets the
+# throwaway devnet pair (cbdc_1449999-1 <-> the besu-devnet rig). Both files
+# exist because the chain ids, the contract addresses and the relayer accounts
+# all differ, and pointing the relayer at the wrong one fails silently rather
+# than loudly.
+#
+# Run:
+#   bin/relayer --config scripts/corridor/relayer-config.scenb.yml
+# with qbftattestor and qbftproofapi already up.
+
+postgres:
+  hostname: 'localhost'
+  port: '42500'
+  # 🔴 Its OWN database. The relayer dedupes on (client, sequence) in
+  # ibcv2_transfers, and Scenario B's hub Besu regenerates genesis on every
+  # `startBesu.sh`, so sequences restart. Rows from a previous deployment
+  # collide with new packets and the new ones are SILENTLY never relayed.
+  # Re-create this database whenever either chain is re-genesised.
+  database: 'relayer_corridor_scenb'
+
+metrics:
+  prometheus_address: '0.0.0.0:48002'
+
+relayer_api:
+  address: '0.0.0.0:9002'
+
+ibcv2_proof_api:
+  # qbftproofapi. Both directions are served here: outbound it returns
+  # ICS26Router multicall calldata, inbound an unsigned Cosmos TxBody.
+  grpc_address: '127.0.0.1:8888'
+  grpc_tls_enabled: false
+
+signing:
+  # Keyed by chain id: 'cbdc-honduras_5040000-1' and '1337'.
+  # NOT committed -- see relayer-keys.example.json.
+  keys_path: 'scripts/corridor/relayer-keys.scenb.json'
+
+chains:
+  honduras:
+    chain_name: 'honduras'
+    chain_id: 'cbdc-honduras_5040000-1'
+    type: 'cosmos'
+    environment: 'testnet'
+    gas_token_symbol: 'XRP'
+    gas_token_coingecko_id: null
+    gas_token_decimals: 18
+    supported_bridges:
+      - ibcv2
+    ibcv2:
+      finality_offset: 0
+      ack_batch_size: 10
+      ack_batch_timeout: 3s
+      ack_batch_concurrency: 1
+      recv_batch_size: 10
+      recv_batch_timeout: 3s
+      recv_batch_concurrency: 1
+      timeout_batch_size: 10
+      timeout_batch_timeout: 3s
+      timeout_batch_concurrency: 1
+      should_relay_success_acks: true
+      should_relay_error_acks: true
+      counterparty_chains:
+        # this chain's client id -> the chain it tracks
+        qbftclient-0: '1337'
+    cosmos:
+      rpc: 'http://127.0.0.1:26657'
+      grpc: '127.0.0.1:9090'
+      grpc_tls_enabled: false
+      address_prefix: 'ethm'
+      tx_submission_delay: 0s
+
+  brazil:
+    chain_name: 'brazil'
+    chain_id: '1337'
+    type: 'evm'
+    environment: 'testnet'
+    gas_token_symbol: 'ETH'
+    gas_token_coingecko_id: null
+    gas_token_decimals: 18
+    supported_bridges:
+      - ibcv2
+    ibcv2:
+      finality_offset: 0
+      ack_batch_size: 10
+      ack_batch_timeout: 3s
+      ack_batch_concurrency: 1
+      recv_batch_size: 10
+      recv_batch_timeout: 3s
+      recv_batch_concurrency: 1
+      timeout_batch_size: 10
+      timeout_batch_timeout: 3s
+      timeout_batch_concurrency: 1
+      should_relay_success_acks: true
+      should_relay_error_acks: true
+      counterparty_chains:
+        client-0: 'cbdc-honduras_5040000-1'
+    evm:
+      # Scenario B hub validator. The other four hub nodes (8846-8849) are
+      # non-validator peers and would serve reads just as well.
+      rpc: 'http://127.0.0.1:8845'
+      contracts:
+        ics_26_router_address: '0xb7AA3cb25020F302b5F7cB6B98dd5722B345b1ac'
+        ics_20_transfer_address: '0xF51939C25Eb80F86088EE95251F5fd14e49A4d71'
+      tx_submission_delay: 0s

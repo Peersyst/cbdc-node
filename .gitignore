@@ -16,5 +16,14 @@ release/
 bin/
 .claude/
 
+# Per-run corridor state: attestor logs, seen-set, relay height cursors. Written
+# under $PWD by scripts/corridor/{up-corridor,autorelay}.sh (STATE_ROOT), so it
+# lands in the repo root whenever the corridor is driven from here.
+.corridor/
+
 # relayer signing keys — never commit
-scripts/corridor/relayer-keys.json
+# Filled-in relayer signing keys, one file per corridor leg. Glob rather than a
+# single name: a second leg means a second keys file, and a private key that is
+# only ignored if someone remembers to extend this list is not ignored.
+scripts/corridor/relayer-keys*.json
+!scripts/corridor/relayer-keys.example.json
