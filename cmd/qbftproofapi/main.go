@@ -4,19 +4,26 @@
 //
 // The relayer calls exactly one RPC — proofapi.ProofApiService/RelayByTx — and
 // signs/broadcasts whatever comes back itself. So this process is a pure
-// translator:
+// translator, in both proof directions and for all three message kinds (recv,
+// ack, timeout — acks and timeouts travel AGAINST their packet, so each proof
+// direction serves packets sent both ways):
 //
-//   - Besu -> cbdc-node: build the UNSIGNED cosmos TxBody carrying
-//     [MsgUpdateClient..., MsgRecvPacket...], proofs from x/qbftclient/prover
-//     (shared with cmd/qbftrelay via relaytx). The signer field inside each
-//     message must be the RELAYER's bech32 address: upstream signs the tx with
-//     its own key and never rewrites message signers, and the SDK requires
-//     msg-signer == tx-signer. Hence -signer is an address, not a key.
-//   - cbdc-node -> Besu: build ICS26Router multicall calldata
-//     [updateClient, recvPacket...], attestations fetched from the attestor
-//     sidecar's AggregatorService. The sidecar verifies against its own
-//     cbdc-node view before signing, so nothing a caller sends here can smuggle
-//     in a commitment.
+//   - proofs FROM Besu (recv of Besu-sent packets; ack/timeout of
+//     cbdc-node-sent ones): build the UNSIGNED cosmos TxBody carrying
+//     [MsgUpdateClient..., then MsgRecvPacket / MsgAcknowledgement /
+//     MsgTimeout...], proofs from x/qbftclient/prover (shared with
+//     cmd/qbftrelay via relaytx). The signer field inside each message must be
+//     the RELAYER's bech32 address: upstream signs the tx with its own key and
+//     never rewrites message signers, and the SDK requires msg-signer ==
+//     tx-signer. Hence -signer is an address, not a key.
+//   - attestations FROM cbdc-node (recv of cbdc-node-sent packets; ack/timeout
+//     of Besu-sent ones): build ICS26Router multicall calldata [updateClient,
+//     then recvPacket / ackPacket / timeoutPacket...], attestations fetched
+//     from the attestor sidecar — membership over the AggregatorService gRPC,
+//     receipt ABSENCE over the sidecar's HTTP /attest/absence, the only
+//     surface where non-membership intent is explicit. The sidecar verifies
+//     against its own cbdc-node view before signing, so nothing a caller sends
+//     here can smuggle in a commitment (or an absence).
 //
 // Like the rest of the corridor tooling this holds NO keys of any kind (DEC-7):
 // not the attestor's, not the relayer's, not the chain's.
@@ -55,6 +62,7 @@ type config struct {
 	besuRPC      string
 	cbdcRPC      string
 	attestorGRPC string
+	attestorHTTP string
 	router       common.Address
 	cbdcChainID  string // relayer's chain_id string for cbdc-node
 	besuChainID  string // relayer's chain_id string for Besu ("1337", decimal)
@@ -71,6 +79,11 @@ func main() {
 	flag.StringVar(&cfg.besuRPC, "besu-rpc", "http://127.0.0.1:8645", "Besu JSON-RPC")
 	flag.StringVar(&cfg.cbdcRPC, "cbdc-rpc", "http://127.0.0.1:26657", "cbdc-node CometBFT RPC")
 	flag.StringVar(&cfg.attestorGRPC, "attestor-grpc", "127.0.0.1:8091", "attestor sidecar AggregatorService")
+	// Two addresses for one sidecar because absence is deliberately not on its
+	// gRPC surface: upstream's GetAttestationsRequest cannot distinguish
+	// "attest this value" from "attest there is no value", so timeouts go
+	// through the HTTP endpoint where that intent is explicit.
+	flag.StringVar(&cfg.attestorHTTP, "attestor-http", "http://127.0.0.1:8090", "attestor sidecar HTTP (for /attest/absence)")
 	flag.StringVar(&routerHex, "router", "", "ICS26Router address on Besu")
 	flag.StringVar(&cfg.cbdcChainID, "cbdc-chain-id", "cbdc-honduras_5040000-1", "cosmos chain id as configured in the relayer")
 	flag.StringVar(&cfg.besuChainID, "besu-chain-id", "1337", "Besu chain id as configured in the relayer (decimal)")
@@ -121,8 +134,8 @@ func main() {
 	// Reflection so grpcurl can poke the shim without vendored descriptors.
 	reflection.Register(grpcSrv)
 	log.Printf("qbftproofapi on %s", cfg.listen)
-	log.Printf("  %s -> %s : unsigned TxBody, proofs via x/qbftclient/prover, msgs signed by %s", cfg.besuChainID, cfg.cbdcChainID, cfg.signer)
-	log.Printf("  %s -> %s : ICS26Router multicall via attestor at %s", cfg.cbdcChainID, cfg.besuChainID, cfg.attestorGRPC)
+	log.Printf("  %s -> %s : unsigned TxBody (recv/ack/timeout), proofs via x/qbftclient/prover, msgs signed by %s", cfg.besuChainID, cfg.cbdcChainID, cfg.signer)
+	log.Printf("  %s -> %s : ICS26Router multicall (recv/ack/timeout) via attestor at %s (absence via %s)", cfg.cbdcChainID, cfg.besuChainID, cfg.attestorGRPC, cfg.attestorHTTP)
 	if err := grpcSrv.Serve(lis); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
@@ -136,45 +149,86 @@ type server struct {
 }
 
 // RelayByTx is the one method cosmos/ibc-relayer invokes. Dispatch is on the
-// exact chain_id strings the relayer was configured with.
+// exact chain_id strings the relayer was configured with, then on which
+// fields are set.
 func (s *server) RelayByTx(ctx context.Context, req *proofapipb.RelayByTxRequest) (*proofapipb.RelayByTxResponse, error) {
-	// The recv/ack/timeout shapes share one RPC and, for acks and timeouts, the
-	// same (src,dst) pair as the opposite recv direction. They are told apart by
-	// which fields are set (see upstream batch_ack_packet.go / timeout_packet.go):
-	// timeouts fill timeout_tx_ids, acks fill dst_packet_sequences only. This
-	// shim is recv-only — the relayer config disables acks, and timeouts are
-	// avoided with generous packet timeouts — so anything else is refused
-	// loudly rather than mis-relayed as a receive.
-	if len(req.GetTimeoutTxIds()) > 0 {
-		return nil, status.Error(codes.Unimplemented, "timeout relaying is not supported by this shim")
-	}
-	if len(req.GetDstPacketSequences()) > 0 && len(req.GetSrcPacketSequences()) == 0 {
-		return nil, status.Error(codes.Unimplemented, "ack relaying is not supported by this shim")
-	}
-	if len(req.GetSourceTxIds()) == 0 {
+	// The recv/ack/timeout shapes share one RPC, told apart by which fields are
+	// set (verified against upstream batch_recv_packet.go, batch_ack_packet.go
+	// and timeout_packet.go):
+	//
+	//   recv:    (src,dst) = (sender, receiver); source_tx_ids are the send
+	//            transactions on src_chain, src_packet_sequences set.
+	//   ack:     (src,dst) FLIPPED — src_chain is the packet's DESTINATION,
+	//            where the ack was written; source_tx_ids are the write-ack
+	//            transactions on src_chain, dst_packet_sequences set and
+	//            src_packet_sequences empty.
+	//   timeout: same flipped pair, but timeout_tx_ids INSTEAD of
+	//            source_tx_ids — and they are the ORIGINAL send transactions,
+	//            which live on dst_chain, not src_chain.
+	//
+	// Acks and timeouts therefore always deliver on dst_chain, the chain that
+	// SENT the packet: that is where the commitment — and the escrow behind it
+	// — waits to be cleared or refunded.
+	timeout := len(req.GetTimeoutTxIds()) > 0
+	ack := !timeout && len(req.GetDstPacketSequences()) > 0 && len(req.GetSrcPacketSequences()) == 0
+	if !timeout && len(req.GetSourceTxIds()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "no source_tx_ids")
 	}
 
 	switch {
 	case req.GetSrcChain() == s.cfg.besuChainID && req.GetDstChain() == s.cfg.cbdcChainID:
-		resp, err := s.inbound(ctx, req)
-		logOutcome("recv "+s.cfg.besuChainID+"->"+s.cfg.cbdcChainID, req, err)
-		return resp, err
+		// Proofs out of Besu, unsigned TxBody to cbdc-node.
+		switch {
+		case timeout:
+			resp, err := s.inboundTimeout(ctx, req)
+			logOutcome("timeout ->"+s.cfg.cbdcChainID, req, err)
+			return resp, err
+		case ack:
+			resp, err := s.inboundAck(ctx, req)
+			logOutcome("ack ->"+s.cfg.cbdcChainID, req, err)
+			return resp, err
+		default:
+			resp, err := s.inbound(ctx, req)
+			logOutcome("recv "+s.cfg.besuChainID+"->"+s.cfg.cbdcChainID, req, err)
+			return resp, err
+		}
 	case req.GetSrcChain() == s.cfg.cbdcChainID && req.GetDstChain() == s.cfg.besuChainID:
-		resp, err := s.outbound(ctx, req)
-		logOutcome("recv "+s.cfg.cbdcChainID+"->"+s.cfg.besuChainID, req, err)
-		return resp, err
+		// Attestations out of cbdc-node, ICS26Router calldata to Besu.
+		switch {
+		case timeout:
+			resp, err := s.outboundTimeout(ctx, req)
+			logOutcome("timeout ->"+s.cfg.besuChainID, req, err)
+			return resp, err
+		case ack:
+			resp, err := s.outboundAck(ctx, req)
+			logOutcome("ack ->"+s.cfg.besuChainID, req, err)
+			return resp, err
+		default:
+			resp, err := s.outbound(ctx, req)
+			logOutcome("recv "+s.cfg.cbdcChainID+"->"+s.cfg.besuChainID, req, err)
+			return resp, err
+		}
 	default:
 		return nil, status.Errorf(codes.NotFound, "unknown chain pair (%q, %q)", req.GetSrcChain(), req.GetDstChain())
 	}
 }
 
 func logOutcome(dir string, req *proofapipb.RelayByTxRequest, err error) {
+	// Recvs carry their sequences in src_packet_sequences, acks and timeouts in
+	// dst_packet_sequences; same for which tx-id field is filled.
+	seqs := req.GetSrcPacketSequences()
+	if len(seqs) == 0 {
+		seqs = req.GetDstPacketSequences()
+	}
+	txs := len(req.GetSourceTxIds())
+	if txs == 0 {
+		txs = len(req.GetTimeoutTxIds())
+	}
 	if err != nil {
-		log.Printf("%s seqs=%v: %v", dir, req.GetSrcPacketSequences(), err)
+		log.Printf("%s seqs=%v: %v", dir, seqs, err)
 		return
 	}
-	log.Printf("%s seqs=%v: ok (%d txs)", dir, req.GetSrcPacketSequences(), len(req.GetSourceTxIds()))
+	log.Printf("%s seqs=%v: ok (%d txs)", dir, seqs, txs)
 }
 
 // CreateClient, UpdateClient and Info exist in upstream's proto but are never
