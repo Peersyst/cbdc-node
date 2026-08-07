@@ -27,8 +27,24 @@
 # The voucher denom is deterministic: sha256 of the trace, so it can be computed
 # before any packet moves, given the client id and the spoke's token address.
 #
+# WHICH CLIENT ID -- THE DESTINATION'S, NOT THE SENDER'S
+#
+# <client-id> must be the client on THIS chain that tracks the source chain, not
+# the client the sender passes to `tx ibc-transfer transfer`. ICS-20 prefixes the
+# denom with the destination-side client, so seeding the sender's id produces
+# metadata for a denom that never arrives -- and because ibc-go only synthesises
+# metadata when none exists, that mistake cannot be corrected after the first
+# packet. Verified on a live v2 transfer: a send over client 07-tendermint-1
+# (source -> destination) landed as transfer/07-tendermint-0/<denom>, where
+# 07-tendermint-0 is the destination's client back to the source.
+#
 # Usage:
-#   seed-voucher-metadata.sh <genesis.json> <client-id> <0xtoken> <symbol> <name> <decimals>
+#   seed-voucher-metadata.sh <genesis.json> <client-id> <0xtoken> <symbol> <name> <decimals> [display]
+#
+# <display> is optional and defaults to <symbol>. Pass it when the display unit
+# should differ from the ticker -- e.g. symbol BRL with display brasil/BRL. A '/'
+# is legal in a denom (SDK allows [a-zA-Z][a-zA-Z0-9/:._-]{2,127}) but makes an
+# awkward ERC20 symbol(), which is the reason the two are separable at all.
 #
 # Example:
 #   seed-voucher-metadata.sh ~/.cbdcd/config/genesis.json \
@@ -36,11 +52,12 @@
 set -euo pipefail
 
 GENESIS="${1:?genesis.json}"
-CLIENT_ID="${2:?client id, e.g. qbftclient-0}"
+CLIENT_ID="${2:?client id on THIS chain tracking the source, e.g. qbftclient-0}"
 TOKEN="${3:?0x token address on the spoke}"
 SYMBOL="${4:?symbol, e.g. tCeBM_BRL}"
 NAME="${5:?human name}"
 DECIMALS="${6:?decimals on the source chain}"
+DISPLAY="${7:-$SYMBOL}"
 
 # solidity-ibc-eureka sets the ICS-20 denom with Strings.toHexString(address),
 # which is lowercase. The trace and therefore the hash depend on that exactly.
@@ -53,20 +70,22 @@ echo "trace   $TRACE"
 echo "denom   $DENOM"
 
 TMP=$(mktemp)
-jq --arg denom "$DENOM" --arg sym "$SYMBOL" --arg name "$NAME" \
+# x/bank requires `display` to name one of the denom_units, so the display unit
+# carries $disp; `symbol` is the ticker and stays independent of it.
+jq --arg denom "$DENOM" --arg sym "$SYMBOL" --arg disp "$DISPLAY" --arg name "$NAME" \
    --arg trace "$TRACE" --argjson exp "$DECIMALS" '
   .app_state.bank.denom_metadata += [{
     description: ("Voucher for " + $sym + " received over " + $trace),
     denom_units: [
       { denom: $denom, exponent: 0, aliases: [] },
-      { denom: $sym,   exponent: $exp, aliases: [] }
+      { denom: $disp,  exponent: $exp, aliases: [] }
     ],
     base: $denom,
-    display: $sym,
+    display: $disp,
     name: $name,
     symbol: $sym,
     uri: "",
     uri_hash: ""
   }]' "$GENESIS" > "$TMP" && mv "$TMP" "$GENESIS"
 
-echo "seeded  display=$SYMBOL symbol=$SYMBOL name=$NAME exponent=$DECIMALS"
+echo "seeded  display=$DISPLAY symbol=$SYMBOL name=$NAME exponent=$DECIMALS"
