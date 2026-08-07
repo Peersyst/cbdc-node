@@ -11,6 +11,7 @@ func RegisterCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgMint{}, "cbdc/Mint", nil)
 	cdc.RegisterConcrete(&MsgBurn{}, "cbdc/Burn", nil)
 	cdc.RegisterConcrete(&MsgUpdateParams{}, "cbdc/UpdateParams", nil)
+	cdc.RegisterConcrete(&MsgSetDenomMetadata{}, "cbdc/SetDenomMetadata", nil)
 }
 
 func RegisterInterfaces(registry cdctypes.InterfaceRegistry) {
@@ -22,6 +23,9 @@ func RegisterInterfaces(registry cdctypes.InterfaceRegistry) {
 	)
 	registry.RegisterImplementations((*sdk.Msg)(nil),
 		&MsgUpdateParams{},
+	)
+	registry.RegisterImplementations((*sdk.Msg)(nil),
+		&MsgSetDenomMetadata{},
 	)
 
 	msgservice.RegisterMsgServiceDesc(registry, &_Msg_serviceDesc)
