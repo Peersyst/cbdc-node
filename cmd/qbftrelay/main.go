@@ -38,11 +38,8 @@ import (
 
 	"github.com/peersyst/cbdc-node/app"
 	"github.com/peersyst/cbdc-node/x/qbftclient"
-	"github.com/peersyst/cbdc-node/x/qbftclient/prover"
 	"github.com/peersyst/cbdc-node/x/qbftclient/prover/besu"
-	"github.com/peersyst/cbdc-node/x/qbftclient/prover/msgs"
 	"github.com/peersyst/cbdc-node/x/qbftclient/prover/relaytx"
-	"github.com/peersyst/cbdc-node/x/qbftclient/types"
 )
 
 func main() {
@@ -143,51 +140,39 @@ func run(ctx context.Context, cfg config, packetHex string) error {
 		return err
 	}
 
-	p := prover.New(chain, cfg.contract)
-
-	// Three message kinds, three proofs. A receive proves the commitment is PRESENT
-	// in the counterparty's store; a timeout proves the receipt is ABSENT, which is
-	// what entitles this chain to refund its own escrow; an ack proves the
-	// acknowledgement is PRESENT, which clears this chain's commitment for a packet
-	// the counterparty received. Receipt and ack are both keyed by the packet's
-	// DESTINATION client, because that is the store they were written into.
-	var (
-		proof *types.StorageProof
-		final sdk.Msg
-	)
+	// Three message kinds, three proofs — receive (commitment PRESENT), timeout
+	// (receipt ABSENT), ack (acknowledgement PRESENT) — all built via relaytx so
+	// this CLI and cmd/qbftproofapi cannot drift apart on the proof keying
+	// either; the details of which store each proof reads live there.
+	var final sdk.Msg
 	switch {
 	case cfg.timeout:
-		proof, err = p.PacketReceiptProof(ctx, packet.DestinationClient, packet.Sequence, cfg.target)
+		touts, err := relaytx.TimeoutMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, cfg.target, cfg.signer)
 		if err != nil {
 			return err
 		}
-		final, err = msgs.Timeout(encCfg.Codec, packet, proof, cfg.target, cfg.signer)
+		final = touts[0]
 	case cfg.ack:
 		ackBz, decErr := hex.DecodeString(cfg.ackHex)
 		if decErr != nil {
 			return fmt.Errorf("decode ack hex: %w", decErr)
 		}
-		proof, err = p.PacketAckProof(ctx, packet.DestinationClient, packet.Sequence, cfg.target)
+		acks, err := relaytx.AckMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, [][]byte{ackBz}, cfg.target, cfg.signer)
 		if err != nil {
 			return err
 		}
-		// The wire form is the RAW app ack; ibc-go recomputes the commitment
-		// (sha256(0x02 || sha256(ack))) itself and checks the proof against it,
-		// so a wrong ack fails verification rather than clearing the commitment.
-		ack := channeltypesv2.Acknowledgement{AppAcknowledgements: [][]byte{ackBz}}
-		final, err = msgs.Acknowledgement(encCfg.Codec, packet, ack, proof, cfg.target, cfg.signer)
+		final = acks[0]
 	default:
-		recvs, recvErr := relaytx.RecvMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+		recvs, err := relaytx.RecvMsgs(ctx, chain, cfg.contract, encCfg.Codec,
 			[]channeltypesv2.Packet{packet}, cfg.target, cfg.signer)
-		if recvErr != nil {
-			return recvErr
+		if err != nil {
+			return err
 		}
 		final = recvs[0]
 	}
 	recv := final
-	if err != nil {
-		return err
-	}
 
 	// The updates must precede the receive in the same transaction: the proof is
 	// verified against the consensus state the last update writes.

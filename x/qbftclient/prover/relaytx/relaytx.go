@@ -86,3 +86,82 @@ func RecvMsgs(
 	}
 	return out, nil
 }
+
+// AckMsgs builds one MsgAcknowledgement per packet, each acknowledgement
+// proved PRESENT in the counterparty contract's storage at target — which is
+// what clears the send commitment on this chain for a packet the counterparty
+// received (and refunds on an error ack).
+//
+// acks[i] is the RAW app acknowledgement for packets[i], i.e. one element of
+// the counterparty WriteAcknowledgement event's acknowledgements array — NOT
+// the protobuf Acknowledgement wrapper. ibc-go recomputes the ack commitment
+// (sha256(0x02 || sha256(ack))) itself and checks the proof against it, so a
+// wrong ack fails verification rather than clearing the commitment.
+func AckMsgs(
+	ctx context.Context,
+	chain prover.ChainReader,
+	contract common.Address,
+	cdc codec.BinaryCodec,
+	packets []channeltypesv2.Packet,
+	acks [][]byte,
+	target uint64,
+	signer string,
+) ([]sdk.Msg, error) {
+	if len(acks) != len(packets) {
+		return nil, fmt.Errorf("relaytx: %d packets but %d acks", len(packets), len(acks))
+	}
+	p := prover.New(chain, contract)
+	out := make([]sdk.Msg, 0, len(packets))
+	for i, packet := range packets {
+		// The ack lives in the DESTINATION client's store — the receiver wrote
+		// it — the mirror of RecvMsgs' source-client keying.
+		proof, err := p.PacketAckProof(ctx, packet.DestinationClient, packet.Sequence, target)
+		if err != nil {
+			return nil, fmt.Errorf("relaytx: proving ack %d: %w", packet.Sequence, err)
+		}
+		ack := channeltypesv2.Acknowledgement{AppAcknowledgements: [][]byte{acks[i]}}
+		msg, err := msgs.Acknowledgement(cdc, packet, ack, proof, target, signer)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, msg)
+	}
+	return out, nil
+}
+
+// TimeoutMsgs builds one MsgTimeout per packet, each proving the packet's
+// receipt is ABSENT from the counterparty contract's storage at target — which
+// is what entitles this chain to refund its own escrow. Like the ack, the
+// receipt is keyed by the DESTINATION client, because that is the store it
+// would have been written into.
+//
+// The absence proof only says "not received AS OF target"; what makes the
+// refund safe is ibc-go additionally requiring target's consensus timestamp to
+// be past the packet's timeout, after which the receipt can never legally
+// appear. Callers therefore pair this with UpdateMsgs to a target the
+// counterparty has already lived past the timeout at, or the message is
+// rejected on delivery.
+func TimeoutMsgs(
+	ctx context.Context,
+	chain prover.ChainReader,
+	contract common.Address,
+	cdc codec.BinaryCodec,
+	packets []channeltypesv2.Packet,
+	target uint64,
+	signer string,
+) ([]sdk.Msg, error) {
+	p := prover.New(chain, contract)
+	out := make([]sdk.Msg, 0, len(packets))
+	for _, packet := range packets {
+		proof, err := p.PacketReceiptProof(ctx, packet.DestinationClient, packet.Sequence, target)
+		if err != nil {
+			return nil, fmt.Errorf("relaytx: proving receipt absence for %d: %w", packet.Sequence, err)
+		}
+		msg, err := msgs.Timeout(cdc, packet, proof, target, signer)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, msg)
+	}
+	return out, nil
+}
