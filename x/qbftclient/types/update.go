@@ -22,12 +22,12 @@ var (
 	// ErrFromTheFuture is returned when a header's timestamp is further ahead of
 	// local time than the configured clock drift allows.
 	ErrFromTheFuture = errors.New("qbft: header timestamp beyond max clock drift")
-	// ErrNotSameHeight is returned when a misbehaviour submission carries headers
+	// ErrNotSameHeight is returned when a misbehavior submission carries headers
 	// at different heights, which is not evidence of anything.
-	ErrNotSameHeight = errors.New("qbft: misbehaviour headers are at different heights")
-	// ErrSameBlock is returned when a misbehaviour submission carries the same
+	ErrNotSameHeight = errors.New("qbft: misbehavior headers are at different heights")
+	// ErrSameBlock is returned when a misbehavior submission carries the same
 	// block twice.
-	ErrSameBlock = errors.New("qbft: misbehaviour headers are the same block")
+	ErrSameBlock = errors.New("qbft: misbehavior headers are the same block")
 )
 
 // TrustedState is what the client already believes: the height it has verified,
@@ -129,13 +129,13 @@ func DetectMisbehaviour(trusted TrustedState, h1, h2 *ethtypes.Header) (bool, er
 	}
 
 	// Both must be genuinely sealed by the trusted set. One valid header beside a
-	// forgery is not misbehaviour, and freezing on it would let anyone disable the
+	// forgery is not misbehavior, and freezing on it would let anyone disable the
 	// corridor with a fabricated second header.
 	if err := VerifyCommitSeals(h1, trusted.Validators); err != nil {
-		return false, fmt.Errorf("qbft: first misbehaviour header: %w", err)
+		return false, fmt.Errorf("qbft: first misbehavior header: %w", err)
 	}
 	if err := VerifyCommitSeals(h2, trusted.Validators); err != nil {
-		return false, fmt.Errorf("qbft: second misbehaviour header: %w", err)
+		return false, fmt.Errorf("qbft: second misbehavior header: %w", err)
 	}
 
 	return true, nil

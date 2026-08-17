@@ -54,6 +54,7 @@ func TestQBFTPilot_DeploySteps(t *testing.T) {
 	// 5.4a — create the QBFT client, as cmd/qbftinit would.
 	keys := qbfttestutil.Keys(t, 4)
 	state := qbfttestutil.NewState(t, qbftContract, map[common.Hash][]byte{})
+	//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
 	now := uint64(ctx.BlockTime().Unix())
 
 	genesis := qbfttestutil.SealedHeader(t, keys, qbfttestutil.HeaderOpts{

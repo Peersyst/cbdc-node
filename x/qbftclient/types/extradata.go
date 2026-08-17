@@ -94,7 +94,7 @@ func (e *ExtraData) EncodeWithoutCommitSealsAndRound() ([]byte, error) {
 }
 
 // EncodeRLP implements rlp.Encoder. An empty vote and an empty seal list must both
-// serialise as empty RLP lists rather than as empty byte strings, which is what a
+// serialize as empty RLP lists rather than as empty byte strings, which is what a
 // nil slice would otherwise produce.
 func (e *ExtraData) EncodeRLP(w io.Writer) error {
 	vote := e.Vote

@@ -48,7 +48,7 @@ func (m *Misbehaviour) ClientType() string { return ClientType }
 //
 // The RLP is kept rather than parsed fields precisely so this decode is the only
 // interpretation step: the block hash is taken over these bytes, so anything that
-// re-serialises risks a digest Besu would not recognise.
+// re-serializes risks a digest Besu would not recognize.
 func (h *Header) EthHeader() (*ethtypes.Header, error) {
 	var out ethtypes.Header
 	if err := rlp.DecodeBytes(h.RlpHeader, &out); err != nil {
@@ -81,11 +81,11 @@ func (m *Misbehaviour) Headers() (*ethtypes.Header, *ethtypes.Header, error) {
 
 	eth1, err := h1.EthHeader()
 	if err != nil {
-		return nil, nil, fmt.Errorf("qbft: first misbehaviour header: %w", err)
+		return nil, nil, fmt.Errorf("qbft: first misbehavior header: %w", err)
 	}
 	eth2, err := h2.EthHeader()
 	if err != nil {
-		return nil, nil, fmt.Errorf("qbft: second misbehaviour header: %w", err)
+		return nil, nil, fmt.Errorf("qbft: second misbehavior header: %w", err)
 	}
 	return eth1, eth2, nil
 }

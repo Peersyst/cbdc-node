@@ -8,9 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTestServer(t *testing.T, dir string, cap int) *server {
+func newTestServer(t *testing.T, dir string, capacity int) *server {
 	t.Helper()
-	s := &server{seen: map[uint64]uint64{}, seenCap: cap}
+	s := &server{seen: map[uint64]uint64{}, seenCap: capacity}
 	require.NoError(t, s.openState(dir))
 	t.Cleanup(func() { s.seenLog.Close() })
 	return s

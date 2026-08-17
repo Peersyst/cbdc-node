@@ -41,7 +41,7 @@ func (cs *ClientState) Validate() error {
 	return nil
 }
 
-// IsFrozen reports whether misbehaviour has frozen this client.
+// IsFrozen reports whether misbehavior has frozen this client.
 func (cs *ClientState) IsFrozen() bool { return cs.FrozenHeight != 0 }
 
 // ContractAddress returns the counterparty IBC contract whose storage holds packet

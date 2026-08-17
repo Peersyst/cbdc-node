@@ -279,12 +279,12 @@ func (s *server) clientLatestHeight(ctx context.Context, clientID string) (uint6
 	if res.Response.Code != 0 || len(res.Response.Value) == 0 {
 		return 0, fmt.Errorf("no client state for %s (code %d: %s)", clientID, res.Response.Code, res.Response.Log)
 	}
-	var any codectypes.Any
-	if err := any.Unmarshal(res.Response.Value); err != nil {
+	var anyCS codectypes.Any
+	if err := anyCS.Unmarshal(res.Response.Value); err != nil {
 		return 0, fmt.Errorf("unmarshal client state any: %w", err)
 	}
 	var cs qbfttypes.ClientState
-	if err := cs.Unmarshal(any.Value); err != nil {
+	if err := cs.Unmarshal(anyCS.Value); err != nil {
 		return 0, fmt.Errorf("unmarshal client state: %w", err)
 	}
 	return cs.LatestHeight, nil

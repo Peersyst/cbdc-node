@@ -60,7 +60,15 @@ func (c *cbdcClient) blockTimeSeconds(ctx context.Context, height uint64) (uint6
 	if err != nil {
 		return 0, fmt.Errorf("parse block time: %w", err)
 	}
-	return uint64(t.Unix()), nil
+	// Refused rather than widened: a pre-epoch block time would wrap into an
+	// enormous uint64 and be SIGNED as this height's timestamp. The light client
+	// stores a height's timestamp forever and freezes on seeing a second, so a
+	// wrapped value here is not recoverable.
+	sec := t.Unix()
+	if sec < 0 {
+		return 0, fmt.Errorf("height %d reports a pre-1970 block time (%d), refusing to attest it", height, sec)
+	}
+	return uint64(sec), nil
 }
 
 // commitment reads a packet commitment straight out of cbdc-node's IBC store.

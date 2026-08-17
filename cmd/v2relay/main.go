@@ -14,8 +14,8 @@
 // loop, no ack or timeout legs, no retries.
 //
 // Two constraints cited by earlier versions of this comment were retired on
-// 2026-07-27 and no longer apply: cosmos/ibc-relayer's production licence bar
-// (a commercial licence was adopted) and its inability to sign eth_secp256k1
+// 2026-07-27 and no longer apply: cosmos/ibc-relayer's production license bar
+// (a commercial license was adopted) and its inability to sign eth_secp256k1
 // (the chain also accepts plain cosmos secp256k1 service accounts).
 //
 // Light clients are shared between IBC v1 and v2, so client creation and the

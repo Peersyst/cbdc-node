@@ -154,7 +154,7 @@ func (s *server) openState(dir string) error {
 // Eviction no longer un-guards a height: guard REFUSES anything at or below
 // lowWater instead of signing it unchecked. The durable log keeps every record
 // regardless -- it is only the in-memory index that is dropped. An extra 10%
-// is dropped each time so the sort amortises across thousands of attestations
+// is dropped each time so the sort amortizes across thousands of attestations
 // instead of running on every one once the cap is reached.
 func (s *server) evictLocked() {
 	if len(s.seen) <= s.seenCap {

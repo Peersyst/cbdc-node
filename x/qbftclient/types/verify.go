@@ -36,7 +36,7 @@ func RequiredQuorum(validatorCount int) int {
 //
 // validators is the set trusted *for this height*. Under the chain-following model
 // that is the set carried by the last verified header, never the set carried by h —
-// a header cannot authorise the validator set that vouches for it.
+// a header cannot authorize the validator set that vouches for it.
 func VerifyCommitSeals(h *ethtypes.Header, validators []common.Address) error {
 	if len(validators) == 0 {
 		return ErrNoValidators

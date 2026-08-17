@@ -67,8 +67,15 @@ func newCodec() *codec.ProtoCodec {
 	return codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
 }
 
-func packetFor(t *testing.T, client string, sequence uint64) channeltypesv2.Packet {
+// packetFor builds the one packet every test in this file uses. Both the client
+// and the sequence are fixed: no test here varies them, and naming them as
+// constants beats threading arguments that only ever take one value.
+func packetFor(t *testing.T) channeltypesv2.Packet {
 	t.Helper()
+	const (
+		client   = "07-tendermint-0"
+		sequence = uint64(7)
+	)
 	return channeltypesv2.Packet{
 		Sequence:          sequence,
 		SourceClient:      client,
@@ -107,7 +114,7 @@ func TestSettledHeight_ChainTooShort(t *testing.T) {
 }
 
 func TestPacketCommitment(t *testing.T) {
-	packet := packetFor(t, "07-tendermint-0", 7)
+	packet := packetFor(t)
 
 	rpc := &fakeRPC{resp: abci.ResponseQuery{
 		Value:    channeltypesv2.CommitPacket(packet),
@@ -133,8 +140,8 @@ func TestPacketCommitment(t *testing.T) {
 // stored commitment while submitting a different packet is rejected on the
 // counterparty, long after this tool has exited.
 func TestPacketCommitment_PacketDoesNotMatchCommitment(t *testing.T) {
-	stored := packetFor(t, "07-tendermint-0", 7)
-	submitted := packetFor(t, "07-tendermint-0", 7)
+	stored := packetFor(t)
+	submitted := packetFor(t)
 	submitted.TimeoutTimestamp = 2_000 // same client and sequence, different packet
 
 	rpc := &fakeRPC{resp: abci.ResponseQuery{
@@ -150,7 +157,7 @@ func TestPacketCommitment_PacketDoesNotMatchCommitment(t *testing.T) {
 }
 
 func TestPacketCommitment_Missing(t *testing.T) {
-	packet := packetFor(t, "07-tendermint-0", 7)
+	packet := packetFor(t)
 	rpc := &fakeRPC{resp: abci.ResponseQuery{Height: 99, ProofOps: validProofOps(t)}}
 
 	_, err := cosmos.New(rpc, newCodec(), chainID).PacketCommitment(context.Background(), packet, 99)
@@ -163,7 +170,7 @@ func TestPacketCommitment_Missing(t *testing.T) {
 // explicit check it reads as "no commitment", which sends the operator looking for
 // the wrong problem.
 func TestQuery_AppLevelFailureIsNotMistakenForAbsence(t *testing.T) {
-	packet := packetFor(t, "07-tendermint-0", 7)
+	packet := packetFor(t)
 	rpc := &fakeRPC{resp: abci.ResponseQuery{Code: 18, Log: "height 42 is not available"}}
 
 	_, err := cosmos.New(rpc, newCodec(), chainID).PacketCommitment(context.Background(), packet, 42)
@@ -173,7 +180,7 @@ func TestQuery_AppLevelFailureIsNotMistakenForAbsence(t *testing.T) {
 }
 
 func TestQuery_MissingProofOps(t *testing.T) {
-	packet := packetFor(t, "07-tendermint-0", 7)
+	packet := packetFor(t)
 	rpc := &fakeRPC{resp: abci.ResponseQuery{Value: channeltypesv2.CommitPacket(packet), Height: 99}}
 
 	_, err := cosmos.New(rpc, newCodec(), chainID).PacketCommitment(context.Background(), packet, 99)

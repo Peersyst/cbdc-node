@@ -573,12 +573,14 @@ func (d *driver) deliverToCbdc(ctx context.Context, seq uint64, pktHex string, e
 	}
 	defer os.RemoveAll(dir)
 	unsigned := filepath.Join(dir, fmt.Sprintf("msg-%d.json", seq))
-	args := []string{"run", "./cmd/qbftrelay",
+	args := []string{
+		"run", "./cmd/qbftrelay",
 		"-besu-rpc", d.cfg.besuRPC, "-contract", d.cfg.router, "-client-id", d.cfg.cbdcCli,
 		"-packet-hex", pktHex, "-trusted-height", strconv.FormatUint(trusted, 10),
 		"-target-height", strconv.FormatUint(target, 10),
 		"-evm-chain-id", strconv.FormatUint(d.cfg.evmChain, 10),
-		"-signer", d.cfg.signer, "-out", unsigned}
+		"-signer", d.cfg.signer, "-out", unsigned,
+	}
 	args = append(args, extra...)
 	if _, err := run(ctx, "go", args...); err != nil {
 		return fmt.Errorf("qbftrelay: %w", err)

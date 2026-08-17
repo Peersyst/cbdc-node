@@ -1,3 +1,11 @@
+// This file is written by hand but mirrors protoc-gen-go-grpc's output shape,
+// because the proto-builder image ships protoc-gen-go without the grpc plugin.
+// That shape is the point: it must stay diffable against what the generator
+// would emit, so the handler signatures keep `srv any` before `ctx` and the
+// service descriptor keeps its generated `Xxx_ServiceDesc` name. revive objects
+// to both; matching upstream codegen wins over house style here.
+//
+//nolint:revive,stylecheck // mirrors protoc-gen-go-grpc output; see note above
 package aggregatorpb
 
 // gRPC glue for AggregatorService, hand-written because the proto-builder image

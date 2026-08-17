@@ -144,6 +144,7 @@ func TestUpdateChain_AcrossSetChange(t *testing.T) {
 		if err != nil {
 			t.Fatalf("header %d: %v", i, err)
 		}
+		//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
 		now := time.Unix(int64(h.Time), 0).UTC()
 		if err := types.VerifyHeader(trusted, h, now, trustingPeriod, maxClockDrift); err != nil {
 			t.Fatalf("header %d (height %d) does not verify against the previous set: %v", i, h.Number, err)

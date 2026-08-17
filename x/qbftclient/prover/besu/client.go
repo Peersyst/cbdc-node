@@ -32,7 +32,7 @@ type Client struct {
 func Dial(ctx context.Context, url string) (*Client, error) {
 	c, err := rpc.DialContext(ctx, url)
 	if err != nil {
-		return nil, fmt.Errorf("besu: dialling %s: %w", url, err)
+		return nil, fmt.Errorf("besu: dialing %s: %w", url, err)
 	}
 	return New(c), nil
 }

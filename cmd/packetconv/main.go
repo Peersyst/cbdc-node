@@ -121,6 +121,7 @@ func main() {
 	}
 	if !found {
 		fmt.Fprintln(os.Stderr, "no SendPacket event in that transaction")
+		//nolint:gocritic // exiting main; the OS reclaims what the defer would have released
 		os.Exit(1)
 	}
 

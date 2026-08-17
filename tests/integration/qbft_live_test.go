@@ -28,7 +28,7 @@ import (
 	qbfttypes "github.com/peersyst/cbdc-node/x/qbftclient/types"
 )
 
-// storageWriterCode is a contract whose entire behaviour is
+// storageWriterCode is a contract whose entire behavior is
 // `sstore(calldata[0:32], calldata[32:64])` — enough to place a real packet
 // commitment at the slot solidity-ibc-eureka would use, without needing Foundry to
 // build the real contracts.
@@ -39,6 +39,8 @@ const storageWriterCode = "0x6008600c60003960086000f36020356000355500"
 // hardcoded value restricts this test to whichever spoke it was written against:
 // signing fails with "Wrong chainId", and the ClientState below would describe
 // the wrong counterparty.
+//
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func liveChainID(t *testing.T, ctx context.Context, c *rpc.Client) *big.Int {
 	t.Helper()
 
@@ -90,7 +92,8 @@ func TestLive_InboundLegEndToEnd(t *testing.T) {
 		Sequence:          1,
 		SourceClient:      "qbft-0",
 		DestinationClient: "07-tendermint-0",
-		TimeoutTimestamp:  uint64(time.Now().Add(time.Hour).Unix()),
+		//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
+		TimeoutTimestamp: uint64(time.Now().Add(time.Hour).Unix()),
 		Payloads: []channeltypesv2.Payload{{
 			SourcePort:      "transfer",
 			DestinationPort: "transfer",
@@ -129,6 +132,7 @@ func TestLive_InboundLegEndToEnd(t *testing.T) {
 	// Besu's wall clock are unrelated, and what is under test here is byte
 	// agreement, not time policy — which VerifyHeader's own unit tests cover.
 	clientStateBz, err := cdc.Marshal(&qbfttypes.ClientState{
+		//nolint:gosec // a Besu chain id is small and positive
 		ChainId:            uint64(liveChainID(t, ctx, rpcClient).Int64()),
 		TrustingPeriod:     uint64((100 * 365 * 24 * time.Hour) / time.Second),
 		MaxClockDrift:      uint64((100 * 365 * 24 * time.Hour) / time.Second),
@@ -178,6 +182,7 @@ func TestLive_InboundLegEndToEnd(t *testing.T) {
 		"a proof must not authenticate a packet other than the one committed")
 }
 
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func liveDeploy(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKey, from common.Address) common.Address {
 	t.Helper()
 
@@ -189,6 +194,7 @@ func liveDeploy(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.Pri
 	return crypto.CreateAddress(from, nonce-1)
 }
 
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func liveSend(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKey, from common.Address, to *common.Address, data []byte) uint64 {
 	t.Helper()
 
@@ -223,6 +229,7 @@ func liveSend(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.Priva
 	return 0
 }
 
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func liveNonce(t *testing.T, ctx context.Context, c *rpc.Client, addr common.Address) uint64 {
 	t.Helper()
 	var n hexutil.Uint64

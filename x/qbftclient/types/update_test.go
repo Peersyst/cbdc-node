@@ -72,6 +72,7 @@ func TestVerifyHeader_TrustingPeriodExpired(t *testing.T) {
 	elapsed := uint64(trustingPeriod/time.Second) + 1
 	h := sealedHeaderAt(t, keys, 3, 11, start+elapsed)
 
+	//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
 	err := types.VerifyHeader(trusted, h, time.Unix(int64(start+elapsed), 0).UTC(), trustingPeriod, maxClockDrift)
 	if !errors.Is(err, types.ErrTrustingPeriodExpired) {
 		t.Errorf("want ErrTrustingPeriodExpired, got %v", err)
@@ -195,7 +196,7 @@ func TestDetectMisbehaviour(t *testing.T) {
 		t.Fatalf("DetectMisbehaviour: %v", err)
 	}
 	if !got {
-		t.Error("two validly-sealed conflicting headers should be misbehaviour")
+		t.Error("two validly-sealed conflicting headers should be misbehavior")
 	}
 }
 

@@ -97,8 +97,9 @@ func run(rpcAddr string, trustedH, targetH int64, outPath string) error {
 	}
 
 	header := &ibctm.Header{
-		SignedHeader:      targetCommit.SignedHeader.ToProto(),
-		ValidatorSet:      targetValsProto,
+		SignedHeader: targetCommit.SignedHeader.ToProto(),
+		ValidatorSet: targetValsProto,
+		//nolint:gosec // height read from a live node moments earlier
 		TrustedHeight:     clienttypes.NewHeight(revision, uint64(trustedH)),
 		TrustedValidators: trustedValsProto,
 	}
@@ -111,6 +112,7 @@ func run(rpcAddr string, trustedH, targetH int64, outPath string) error {
 		14*24*time.Hour,         // trusting period  -- DEC-8
 		21*24*time.Hour,         // unbonding period -- DEC-8
 		10*time.Second,          // max clock drift
+		//nolint:gosec // height read from a live node moments earlier
 		clienttypes.NewHeight(revision, uint64(targetH)),
 		commitmenttypes.GetSDKSpecs(),
 		[]string{"upgrade", "upgradedIBCState"},
@@ -171,7 +173,7 @@ func run(rpcAddr string, trustedH, targetH int64, outPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(outPath, bz, 0o644); err != nil {
+	if err := os.WriteFile(outPath, bz, 0o600); err != nil {
 		return err
 	}
 	fmt.Printf("wrote %s\n", outPath)

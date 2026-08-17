@@ -75,7 +75,7 @@ func (k msgServer) UpdateParams(goCtx context.Context, msg *types.MsgUpdateParam
 }
 
 // SetDenomMetadata overwrites bank denom metadata. It exists because ibc-go
-// synthesises voucher metadata from the denom string alone and only writes it
+// synthesizes voucher metadata from the denom string alone and only writes it
 // when none exists yet, so a voucher that arrives before its metadata is
 // seeded is stuck with 0 decimals forever — this is the post-genesis
 // correction path. It is gated on the gov authority rather than the mint/burn

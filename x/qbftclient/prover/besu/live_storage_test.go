@@ -19,7 +19,7 @@ import (
 	"github.com/peersyst/cbdc-node/x/qbftclient/types"
 )
 
-// storageWriterCode deploys a contract whose whole behaviour is
+// storageWriterCode deploys a contract whose whole behavior is
 // `sstore(calldata[0:32], calldata[32:64])`.
 //
 // It stands in for ICS20Transfer for one purpose only: writing a chosen 32-byte
@@ -36,6 +36,8 @@ const storageWriterCode = "0x6008600c60003960086000f36020356000355500"
 // Scenario A spoke is the same chain with a different chainId injected, so a
 // hardcoded value silently restricts this test to whichever spoke it was written
 // against -- it fails with "Wrong chainId" on every other one.
+//
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func chainIDOf(t *testing.T, ctx context.Context, c *rpc.Client) *big.Int {
 	t.Helper()
 
@@ -129,6 +131,7 @@ func TestLive_PacketCommitmentSlotProvesAgainstRealStorage(t *testing.T) {
 	}
 }
 
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func deploy(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKey, from common.Address) common.Address {
 	t.Helper()
 
@@ -145,6 +148,8 @@ func deploy(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.Private
 
 // send signs and submits a transaction, waits for it to be mined, and returns the
 // block it landed in.
+//
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func send(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKey, from common.Address, to *common.Address, data []byte) uint64 {
 	t.Helper()
 
@@ -191,6 +196,7 @@ func send(t *testing.T, ctx context.Context, c *rpc.Client, key *ecdsa.PrivateKe
 	return 0
 }
 
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func nonceOf(t *testing.T, ctx context.Context, c *rpc.Client, addr common.Address) uint64 {
 	t.Helper()
 	var n hexutil.Uint64

@@ -118,6 +118,11 @@ func run(ctx context.Context, p params) error {
 		return err
 	}
 
+	// p.trusting and p.drift are operator-supplied flag durations, positive by
+	// construction and measured in hours; the header time comes from a node this
+	// tool just read. None of the three crosses a trust boundary, which is what
+	// G115 is for.
+	//nolint:gosec // operator flags and a locally-read header, not wire input
 	clientState := &types.ClientState{
 		ChainId:            p.chainID,
 		TrustingPeriod:     uint64(p.trusting / time.Second),
@@ -152,6 +157,7 @@ func run(ctx context.Context, p params) error {
 	// once the client exists, every header it accepts descends from this set.
 	validators := consensusState.ValidatorAddresses()
 	fmt.Printf("counterparty   chain %d, contract %s\n", p.chainID, p.contract)
+	//nolint:gosec // display only, from a header this tool just read
 	fmt.Printf("trusted height %d, block time %s\n", p.height, time.Unix(int64(header.Time), 0).UTC())
 	fmt.Printf("state root     %s\n", consensusState.Root())
 	fmt.Printf("trusting       %s (clock drift %s)\n", p.trusting, p.drift)

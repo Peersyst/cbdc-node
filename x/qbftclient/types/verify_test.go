@@ -13,7 +13,7 @@ import (
 )
 
 // TestRequiredQuorum pins the threshold to Besu's, since a divergence here either
-// accepts headers Besu considers unfinal or rejects ones it finalised.
+// accepts headers Besu considers unfinal or rejects ones it finalized.
 //
 // Besu: BftHelpers.calculateRequiredValidatorQuorum = fastDivCeiling(2n, 3).
 func TestRequiredQuorum(t *testing.T) {

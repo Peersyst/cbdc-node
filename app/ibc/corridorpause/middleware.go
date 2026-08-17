@@ -11,7 +11,7 @@
 // allowed_relayers works but is signed by the client creator rather than
 // governance; rate limits are percentage quotas meant for shaping flow, and
 // cannot exist before a denom has supply; freezing the client needs genuine
-// misbehaviour evidence; and disabling bank sends for the denom also stops every
+// misbehavior evidence; and disabling bank sends for the denom also stops every
 // domestic transfer.
 //
 // This middleware is the missing lever: gov-controlled, per-corridor, and it
@@ -50,7 +50,7 @@ type IBCMiddleware struct {
 	params ParamsGetter
 }
 
-// NewIBCMiddleware wraps app so both packet directions honour the pause.
+// NewIBCMiddleware wraps app so both packet directions honor the pause.
 func NewIBCMiddleware(params ParamsGetter, app api.IBCModule) IBCMiddleware {
 	return IBCMiddleware{app: app, params: params}
 }

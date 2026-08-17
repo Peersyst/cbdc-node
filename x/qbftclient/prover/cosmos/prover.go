@@ -50,7 +50,7 @@ type RPC interface {
 type Proof struct {
 	// Value is the stored bytes — a commitment hash, or empty for an absence proof.
 	Value []byte
-	// Proof is the marshalled ICS-23 merkle proof.
+	// Proof is the marshaled ICS-23 merkle proof.
 	Proof []byte
 	// Height is the height the counterparty must verify the proof at. It is one
 	// above the queried height; see SettledHeight.
@@ -180,7 +180,7 @@ func (p *Prover) query(ctx context.Context, key []byte, height int64) (*Proof, e
 	}
 	bz, err := p.cdc.Marshal(&merkleProof)
 	if err != nil {
-		return nil, fmt.Errorf("cosmos: marshalling merkle proof: %w", err)
+		return nil, fmt.Errorf("cosmos: marshaling merkle proof: %w", err)
 	}
 
 	return &Proof{

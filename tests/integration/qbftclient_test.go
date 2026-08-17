@@ -26,7 +26,7 @@ const (
 
 var qbftContract = common.HexToAddress("0x00000000000000000000000000000000cafebabe")
 
-// TestQBFTClient_Lifecycle drives create → update → membership → misbehaviour →
+// TestQBFTClient_Lifecycle drives create → update → membership → misbehavior →
 // recover through the real ClientKeeper.
 //
 // The unit tests prove the verification logic; this proves the adapter: that the
@@ -52,6 +52,7 @@ func TestQBFTClient_Lifecycle(t *testing.T) {
 	state := qbfttestutil.NewState(t, qbftContract, map[common.Hash][]byte{slot: commitment.Bytes()})
 
 	ctx := chain.GetContext()
+	//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
 	now := uint64(ctx.BlockTime().Unix())
 
 	genesis := qbfttestutil.SealedHeader(t, keys, qbfttestutil.HeaderOpts{
@@ -147,7 +148,7 @@ func TestQBFTClient_Lifecycle(t *testing.T) {
 			"a header from outside the validator set must not update the client")
 	})
 
-	t.Run("misbehaviour freezes the client", func(t *testing.T) {
+	t.Run("misbehavior freezes the client", func(t *testing.T) {
 		// Two headers at one height, both properly sealed, different block times —
 		// so different block hashes. QBFT is instantly final, so this is equivocation.
 		h1 := qbfttestutil.SealedHeader(t, keys, qbfttestutil.HeaderOpts{
@@ -162,7 +163,7 @@ func TestQBFTClient_Lifecycle(t *testing.T) {
 			Header_2: qbfttestutil.RLP(t, h2),
 		}
 
-		require.NoError(t, k.UpdateClient(ctx, clientID, msg), "valid misbehaviour must be accepted")
+		require.NoError(t, k.UpdateClient(ctx, clientID, msg), "valid misbehavior must be accepted")
 		require.Equal(t, exported.Frozen, k.GetClientStatus(ctx, clientID),
 			"equivocation must freeze the client")
 	})
@@ -195,6 +196,7 @@ func TestQBFTClient_RejectsMismatchedSubstitute(t *testing.T) {
 	cdc := a.AppCodec()
 	k := a.GetIBCKeeper().ClientKeeper
 	ctx := chain.GetContext()
+	//nolint:gosec // block time is always after the unix epoch, so the conversion cannot wrap
 	now := uint64(ctx.BlockTime().Unix())
 
 	keys := qbfttestutil.Keys(t, 4)

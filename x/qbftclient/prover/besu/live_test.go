@@ -141,6 +141,8 @@ func TestLive_AccountProofVerifies(t *testing.T) {
 
 // latestHeight reads the chain head, so proofs can be taken at a height whose world
 // state Besu still retains.
+//
+//nolint:revive // t *testing.T before ctx is the Go test-helper convention
 func latestHeight(t *testing.T, ctx context.Context) uint64 {
 	t.Helper()
 

@@ -96,7 +96,7 @@ func (l LightClientModule) VerifyClientMessage(ctx sdk.Context, clientID string,
 
 // CheckForMisbehaviour reports whether the message is evidence of equivocation.
 // VerifyClientMessage has already run, so a Misbehaviour reaching here is valid.
-func (l LightClientModule) CheckForMisbehaviour(ctx sdk.Context, clientID string, clientMsg exported.ClientMessage) bool {
+func (l LightClientModule) CheckForMisbehaviour(_ sdk.Context, _ string, clientMsg exported.ClientMessage) bool {
 	_, ok := clientMsg.(*types.Misbehaviour)
 	return ok
 }

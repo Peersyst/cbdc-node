@@ -123,7 +123,7 @@ func marshalProof(cdc codec.BinaryCodec, proof *types.StorageProof) ([]byte, err
 	}
 	bz, err := cdc.Marshal(proof)
 	if err != nil {
-		return nil, fmt.Errorf("msgs: marshalling storage proof: %w", err)
+		return nil, fmt.Errorf("msgs: marshaling storage proof: %w", err)
 	}
 	return bz, nil
 }

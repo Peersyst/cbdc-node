@@ -1,6 +1,6 @@
 // Command corridord drives the cbdc-node <-> Besu corridor automatically.
 //
-// SCOPE, AND WHAT THIS IS NOT
+// # SCOPE, AND WHAT THIS IS NOT
 //
 // DEC-18 names cosmos/ibc-relayer as the corridor driver and DEC-27 puts driver
 // work in v2. This is neither: it is a first-party daemon for the v1 rig, built
@@ -12,7 +12,7 @@
 // Treat this as a rig tool. It is not a production relayer: no persistence, no
 // retry budget, no fee management, no crash-resume.
 //
-// KEY CUSTODY
+// # KEY CUSTODY
 //
 // This process holds NO attestor key. It asks the sidecar to attest, and the
 // sidecar independently verifies against cbdc-node before signing. It also holds
@@ -107,9 +107,7 @@ func main() {
 			log.Print("shutting down")
 			return
 		case <-t.C:
-			if err := d.tick(ctx); err != nil {
-				log.Printf("tick: %v", err)
-			}
+			d.tick(ctx)
 		}
 	}
 }
@@ -126,7 +124,10 @@ type driver struct {
 	attested map[uint64]bool // heights already pushed to the light client
 }
 
-func (d *driver) tick(ctx context.Context) error {
+// tick returns nothing on purpose: a leg failing is logged and the next tick
+// retries it. There is no error a caller could act on that this has not already
+// handled by continuing.
+func (d *driver) tick(ctx context.Context) {
 	if err := d.outbound(ctx); err != nil {
 		log.Printf("outbound: %v", err)
 	}
@@ -142,7 +143,6 @@ func (d *driver) tick(ctx context.Context) error {
 	if err := d.ackInbound(ctx); err != nil {
 		log.Printf("ack-inbound: %v", err)
 	}
-	return nil
 }
 
 // outbound moves cbdc-node -> Besu. There is no proof to fetch: the sidecar
