@@ -46,12 +46,12 @@ import (
 
 	rpchttp "github.com/cometbft/cometbft/rpc/client/http"
 
-	channeltypesv2 "github.com/cosmos/ibc-go/v10/modules/core/04-channel/v2/types"
 	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
+	channeltypesv2 "github.com/cosmos/ibc-go/v10/modules/core/04-channel/v2/types"
 
 	"github.com/peersyst/cbdc-node/app"
 	"github.com/peersyst/cbdc-node/x/qbftclient"
-	"github.com/peersyst/cbdc-node/x/qbftclient/attestor/aggregatorpb"
+	"github.com/peersyst/cbdc-node/x/qbftclient/attestor/attestorpb"
 	"github.com/peersyst/cbdc-node/x/qbftclient/proofapipb"
 
 	"github.com/cosmos/cosmos-sdk/codec"
@@ -62,7 +62,6 @@ type config struct {
 	besuRPC      string
 	cbdcRPC      string
 	attestorGRPC string
-	attestorHTTP string
 	router       common.Address
 	cbdcChainID  string // relayer's chain_id string for cbdc-node
 	besuChainID  string // relayer's chain_id string for Besu ("1337", decimal)
@@ -70,6 +69,7 @@ type config struct {
 	besuClient   string // client id on Besu tracking cbdc-node
 	evmChainID   uint64 // cbdc-node EVM chain id, for the tx encoding config
 	signer       string // the RELAYER's bech32 address on cbdc-node
+	stateDir     string // durable freeze-guard state (see guard.go)
 }
 
 func main() {
@@ -78,12 +78,7 @@ func main() {
 	flag.StringVar(&cfg.listen, "listen", "127.0.0.1:8888", "gRPC listen address (relayer's ibcv2_proof_api.grpc_address)")
 	flag.StringVar(&cfg.besuRPC, "besu-rpc", "http://127.0.0.1:8645", "Besu JSON-RPC")
 	flag.StringVar(&cfg.cbdcRPC, "cbdc-rpc", "http://127.0.0.1:26657", "cbdc-node CometBFT RPC")
-	flag.StringVar(&cfg.attestorGRPC, "attestor-grpc", "127.0.0.1:8091", "attestor sidecar AggregatorService")
-	// Two addresses for one sidecar because absence is deliberately not on its
-	// gRPC surface: upstream's GetAttestationsRequest cannot distinguish
-	// "attest this value" from "attest there is no value", so timeouts go
-	// through the HTTP endpoint where that intent is explicit.
-	flag.StringVar(&cfg.attestorHTTP, "attestor-http", "http://127.0.0.1:8090", "attestor sidecar HTTP (for /attest/absence)")
+	flag.StringVar(&cfg.attestorGRPC, "attestor-grpc", "127.0.0.1:8091", "attestor sidecar ibc_attestor.AttestationService")
 	flag.StringVar(&routerHex, "router", "", "ICS26Router address on Besu")
 	flag.StringVar(&cfg.cbdcChainID, "cbdc-chain-id", "cbdc-honduras_5040000-1", "cosmos chain id as configured in the relayer")
 	flag.StringVar(&cfg.besuChainID, "besu-chain-id", "1337", "Besu chain id as configured in the relayer (decimal)")
@@ -91,10 +86,15 @@ func main() {
 	flag.StringVar(&cfg.besuClient, "besu-client", "client-1", "client id on Besu")
 	flag.Uint64Var(&cfg.evmChainID, "evm-chain-id", 5040000, "cbdc-node EVM chain id for the tx encoding config")
 	flag.StringVar(&cfg.signer, "signer", "", "bech32 address the RELAYER signs with on cbdc-node")
+	// Required, not defaulted: the attestor this process drives is stateless,
+	// so these guards are the only thing standing between a re-genesis or a
+	// pruned query and an irreversible outcome. A shim that does not know where
+	// to keep that record must not start.
+	flag.StringVar(&cfg.stateDir, "state-dir", "", "durable guard state (required)")
 	flag.Parse()
 
-	if routerHex == "" || cfg.signer == "" {
-		fmt.Fprintln(os.Stderr, "required: -router -signer")
+	if routerHex == "" || cfg.signer == "" || cfg.stateDir == "" {
+		fmt.Fprintln(os.Stderr, "required: -router -signer -state-dir")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -122,7 +122,32 @@ func main() {
 		cfg:      cfg,
 		cdc:      encCfg.Codec,
 		cbdc:     cbdc,
-		attestor: aggregatorpb.NewAggregatorServiceClient(attConn),
+		attestor: attestorpb.NewAttestationServiceClient(attConn),
+	}
+
+	// Bind to one chain INSTANCE before anything can be attested. The chain-id
+	// check catches a node pointed at the wrong network; block 1's hash catches
+	// a re-genesis that kept the id, which the first check cannot see.
+	status, err := cbdc.Status(context.Background())
+	if err != nil {
+		//nolint:gocritic // exiting main; the OS reclaims what the defer would have released
+		log.Fatalf("cannot reach cbdc-node at %s: %v", cfg.cbdcRPC, err)
+	}
+	if got := status.NodeInfo.Network; got != cfg.cbdcChainID {
+		log.Fatalf("refusing to start: -cbdc-chain-id %q but the node reports %q", cfg.cbdcChainID, got)
+	}
+	if err := os.MkdirAll(cfg.stateDir, 0o700); err != nil {
+		log.Fatalf("state dir: %v", err)
+	}
+	b1, err := s.block1Hash(context.Background())
+	if err != nil {
+		log.Fatalf("cannot read block 1 hash (needed for re-genesis detection): %v", err)
+	}
+	if err := checkGenesis(cfg.stateDir, cfg.cbdcChainID, b1); err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
+	if s.guard, err = openGuardState(cfg.stateDir); err != nil {
+		log.Fatalf("guard state: %v", err)
 	}
 
 	lis, err := net.Listen("tcp", cfg.listen)
@@ -135,7 +160,8 @@ func main() {
 	reflection.Register(grpcSrv)
 	log.Printf("qbftproofapi on %s", cfg.listen)
 	log.Printf("  %s -> %s : unsigned TxBody (recv/ack/timeout), proofs via x/qbftclient/prover, msgs signed by %s", cfg.besuChainID, cfg.cbdcChainID, cfg.signer)
-	log.Printf("  %s -> %s : ICS26Router multicall (recv/ack/timeout) via attestor at %s (absence via %s)", cfg.cbdcChainID, cfg.besuChainID, cfg.attestorGRPC, cfg.attestorHTTP)
+	log.Printf("  %s -> %s : ICS26Router multicall (recv/ack/timeout) via attestor at %s (AttestationService)", cfg.cbdcChainID, cfg.besuChainID, cfg.attestorGRPC)
+	log.Printf("  guard: %d attested height(s) known, state %s", len(s.guard.seen), cfg.stateDir)
 	if err := grpcSrv.Serve(lis); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
@@ -145,7 +171,8 @@ type server struct {
 	cfg      config
 	cdc      codec.Codec
 	cbdc     *rpchttp.HTTP
-	attestor aggregatorpb.AggregatorServiceClient
+	attestor attestorpb.AttestationServiceClient
+	guard    *guardState
 }
 
 // RelayByTx is the one method cosmos/ibc-relayer invokes. Dispatch is on the
