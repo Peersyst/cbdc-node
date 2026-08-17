@@ -1,0 +1,45 @@
+# cosmos/ibc-attestor configuration for the Scenario B corridor.
+#
+# Attests cbdc-honduras_5040000-1 state to the AttestationLightClient on the
+# Scenario B hub Besu (chain 1337). This replaces cmd/qbftattestor per DEC-32.
+#
+# Run:
+#   ibc_attestor server --config scripts/corridor/attestor-upstream.scenb.toml \
+#     --chain-type cosmos --signer-type local \
+#     --keystore-password "$(cat scripts/corridor/attestor-keystore.scenb.pass)"
+#
+# 🔴 THE KEYSTORE MUST RECOVER 0x256f6899dD7d9b62769Ec802F4eb5aaC05296018.
+# That address is written into AttestationLightClient's constructor and the set
+# has no setter, so any other key means signatures the client rejects as an
+# unknown signer -- and fixing it costs a light-client redeploy plus a
+# migrateClient. scripts/corridor/keystore-import verifies this on write; there
+# is no check at startup, because upstream has no way to know what it should be.
+#
+# 🔴 UPSTREAM IS STATELESS. It keeps no record of which (height, timestamp) it
+# has already signed and cannot detect a re-genesis, so it will re-sign a height
+# the light client already holds a DIFFERENT timestamp for -- which freezes the
+# client permanently. cmd/qbftattestor guarded this with a durable fsync'd log
+# and a block-1 hash check; nothing here replaces them. Until an external guard
+# is in front of this process, treat DEC-49's procedure as load-bearing rather
+# than belt-and-braces: stop the attestor before any halt, and never re-genesis
+# Honduras against a live light client.
+
+[server]
+# The port cmd/qbftproofapi dials with -attestor-grpc. Both sidecars serve
+# ibc_attestor.AttestationService, so which one answers here is the whole of
+# the swap -- in either direction.
+listen_addr = "127.0.0.1:8093"
+health_addr = "127.0.0.1:8094"
+
+[adapter]
+# CometBFT RPC. The cosmos adapter takes only this: it reads commitments,
+# receipts, acks and block timestamps over ABCI queries, and derives every
+# ICS-24 path itself from the packets in the request.
+url = "http://127.0.0.1:26657"
+
+[signer]
+# Written by scripts/corridor/keystore-import from the existing hex key, so the
+# attestor address is unchanged. The password is NOT read from this file --
+# upstream deliberately takes it from --keystore-password or
+# IBC_ATTESTOR_KEYSTORE_PASSWORD so secrets stay out of config.
+keystore_path = "scripts/corridor/attestor-keystore.scenb"

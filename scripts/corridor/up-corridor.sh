@@ -27,12 +27,26 @@ ROUTER="${ROUTER:?ICS26Router address required}"
 LIGHT_CLIENT="${LIGHT_CLIENT:?AttestationLightClient address required}"
 CBDC_CLIENT="${CBDC_CLIENT:?cbdc-node client id required}"
 BESU_CLIENT="${BESU_CLIENT:?Besu client id required}"
-ATTESTOR_KEY="${ATTESTOR_KEY:?attestor secp256k1 key required, hex without 0x}"
+# The signer is cosmos/ibc-attestor (DEC-32), which reads an encrypted keystore
+# rather than a hex key. ATTESTOR_KEY is no longer used to launch anything; it
+# remains accepted only so an operator who still exports it gets the identity
+# comparison below instead of a silent skip.
+ATTESTOR_KEY="${ATTESTOR_KEY:-}"
+IBC_ATTESTOR_BIN="${IBC_ATTESTOR_BIN:?path to the cosmos/ibc-attestor binary required}"
+ATTESTOR_CONFIG="${ATTESTOR_CONFIG:?ibc-attestor TOML config required}"
+KEYSTORE_PASSWORD_FILE="${KEYSTORE_PASSWORD_FILE:?file holding the keystore password required}"
+# 🔴 The address baked into AttestationLightClient's constructor. The set has no
+# setter, so a mismatch costs a client redeploy plus a migrateClient -- which is
+# exactly why this is checked at bring-up rather than discovered at relay time.
+ATTESTOR_ADDR_EXPECTED="${ATTESTOR_ADDR_EXPECTED:?expected attestor address required}"
+# The attestor's own AttestationService; qbftproofapi dials this directly.
+ATTESTOR_GRPC="${ATTESTOR_GRPC:-127.0.0.1:8093}"
 RELAYER_KEY_NAME="${RELAYER_KEY_NAME:?cbdc-node keyring name of the relayer for THIS leg}"
 STATE_ROOT="${STATE_ROOT:-$PWD/.corridor}"
 
+# Retained only for the per-leg port-collision story; upstream serves no HTTP
+# API beyond /healthz, and absence attestation now travels the gRPC path.
 ATTESTOR_HTTP="${ATTESTOR_HTTP:-127.0.0.1:8090}"
-ATTESTOR_GRPC="${ATTESTOR_GRPC:-127.0.0.1:8091}"
 PROOF_API="${PROOF_API:-127.0.0.1:8888}"
 
 LEG="$BESU_CHAIN-$BESU_CLIENT"
@@ -53,7 +67,11 @@ ok()  { echo "  ok   $*"; }
 #
 # The attestor's own freeze guard cannot save you here: it is a durable log under
 # -state-dir, so two processes sharing a key have no shared guard at all.
-KEY_FP=$(printf '%s' "$ATTESTOR_KEY" | sha256sum | cut -c1-16)
+# Keyed by the attestor ADDRESS, not the key bytes. Under a keystore or a
+# remote signer there is no hex key here to hash, and the address is the thing
+# the light client's immutable set actually contains -- so it is both available
+# in every custody model and the more meaningful identifier.
+KEY_FP=$(printf '%s' "${ATTESTOR_ADDR_EXPECTED:-$ATTESTOR_KEY}" | sha256sum | cut -c1-16)
 # Decided on the field, not on a pipeline's exit status: `grep ... | head` reports
 # HEAD's status, which is 0 even when grep matched nothing, so an empty registry
 # would take the branch and block every first deployment. Whether that construct
@@ -125,39 +143,65 @@ fi
 
 # ── Processes ─────────────────────────────────────────────────────────────────
 mkdir -p "$LEG_DIR/attestor-state"
-nohup bin/qbftattestor \
-  -cbdc-rpc "$CBDC_RPC" -listen "$ATTESTOR_HTTP" -grpc "$ATTESTOR_GRPC" \
-  -client-id "$CBDC_CLIENT" -key "$ATTESTOR_KEY" -cbdc-chain-id "$CBDC_CHAIN" \
-  -light-client "$LIGHT_CLIENT" -besu-chain-id "$BESU_CHAIN" \
-  -state-dir "$LEG_DIR/attestor-state" > "$LEG_DIR/attestor.log" 2>&1 &
-sleep 4
+# DEC-32: the signer is cosmos/ibc-attestor, not cmd/qbftattestor. Two processes
+# rather than one, because upstream is STATELESS -- it keeps no record of what it
+# has signed and cannot detect a re-genesis, and re-signing one height with a
+# different timestamp freezes the light client permanently with no unfreeze.
+# cmd/qbftproofapi restores those guards without forking upstream.
+#
+# The two guards upstream lacks -- the durable (height,timestamp) log against a
+# permanent freeze, and proof-backed absence against a wrongful refund -- live
+# inside cmd/qbftproofapi, which is the sole caller of the attestor.
+#
+#   qbftproofapi (guards)  ->  ibc_attestor ($ATTESTOR_GRPC)
+#
+# ⚠️ If a second caller ever reaches the attestor (upstream's cosmos-to-eth
+# aggregator at m-of-n is the realistic case) those guards no longer cover it and
+# must move back IN FRONT of the attestor rather than beside it.
+nohup "$IBC_ATTESTOR_BIN" server \
+  --config "$ATTESTOR_CONFIG" --chain-type cosmos --signer-type local \
+  --keystore-password "$(cat "$KEYSTORE_PASSWORD_FILE")" \
+  > "$LEG_DIR/attestor.log" 2>&1 &
+sleep 6
+sleep 2
 # Probe the socket, do not trust the log. The attestor prints "listening on"
 # BEFORE the bind can fail, so a log grep happily reports success while the
 # process is dying on an address already in use -- which is precisely how a
 # second leg silently attaches itself to the first leg's attestor.
-ATTESTOR_ADDR=$(curl -s -m 3 "http://$ATTESTOR_HTTP/address" | grep -oE '0x[a-fA-F0-9]{40}' | head -1)
+# Upstream serves no /address, so identity is established the way that
+# actually matters: ask for a real attestation and recover the signer from the
+# signature. That proves the key in use, not merely what a process claims.
+ATTESTOR_ADDR=$(bin/attestcheck -grpc "$ATTESTOR_GRPC" -cbdc-rpc "$CBDC_RPC" 2>/dev/null | grep -oE '0x[a-fA-F0-9]{40}' | head -1)
 [ -n "$ATTESTOR_ADDR" ] \
-  || { tail -5 "$LEG_DIR/attestor.log"; die "attestor is not answering on $ATTESTOR_HTTP"; }
+  || { tail -5 "$LEG_DIR/attestor.log"; die "attestor is not answering on $ATTESTOR_GRPC"; }
 
 # Liveness is not enough: something answering this port proves only that SOME
 # attestor is there. If the bind failed because another leg already holds the
 # port, the probe succeeds against THAT leg -- and this corridor would then relay
 # through an attestor keyed for a different light client. Check identity.
-EXPECT_ADDR=$(cast wallet address --private-key "0x$ATTESTOR_KEY" 2>/dev/null)
+EXPECT_ADDR="${ATTESTOR_ADDR_EXPECTED:-$(cast wallet address --private-key "0x$ATTESTOR_KEY" 2>/dev/null)}"
 if [ -n "$EXPECT_ADDR" ] && [ "${ATTESTOR_ADDR,,}" != "${EXPECT_ADDR,,}" ]; then
   tail -5 "$LEG_DIR/attestor.log"
-  die "$ATTESTOR_HTTP is answering as $ATTESTOR_ADDR, but this leg's key is $EXPECT_ADDR.
-  Another leg already holds that port. Give this leg its own ATTESTOR_HTTP /
-  ATTESTOR_GRPC / PROOF_API, or it will relay through the wrong attestor."
+  die "$ATTESTOR_GRPC is answering as $ATTESTOR_ADDR, but this leg expects $EXPECT_ADDR.
+  Another leg already holds that port. Give this leg its own ATTESTOR_GRPC /
+  PROOF_API, or it will relay through the wrong attestor."
 fi
 ok "attestor up, signing as $ATTESTOR_ADDR"
 
+# 🔴 -state-dir keeps the name "attestor-state" even though this is now the PROOF
+# API's guard state, not the attestor's. Do NOT rename it to something tidier: the
+# directory holds the durable (height,timestamp) log, and pointing a live leg at a
+# fresh empty one throws away every height already attested. The guard would then
+# permit re-signing a height the light client already holds a different timestamp
+# for, which is the permanent freeze it exists to prevent. A misleading name is
+# cheap; re-deriving that log is impossible.
 nohup bin/qbftproofapi \
   -listen "$PROOF_API" -besu-rpc "$BESU_RPC" -cbdc-rpc "$CBDC_RPC" \
-  -attestor-grpc "$ATTESTOR_GRPC" -attestor-http "http://$ATTESTOR_HTTP" \
+  -attestor-grpc "$ATTESTOR_GRPC" \
   -router "$ROUTER" -cbdc-chain-id "$CBDC_CHAIN" -besu-chain-id "$BESU_CHAIN" \
   -cbdc-client "$CBDC_CLIENT" -besu-client "$BESU_CLIENT" \
   -evm-chain-id "${EVM_CHAIN_ID:-1449999}" -signer "$RELAYER_ADDR" \
+  -state-dir "$LEG_DIR/attestor-state" \
   > "$LEG_DIR/proofapi.log" 2>&1 &
 sleep 4
 # Same reasoning: probe, do not grep. A bind failure here is worse than obvious,
@@ -181,6 +225,10 @@ corridor leg up: $CBDC_CHAIN <-> $BESU_CHAIN
 Relaying is NOT running. Choose one:
   cosmos/ibc-relayer  the intended component. Needs a hash fed to
                       Relay(tx_hash, chain_id) -- it has no event loop by design.
+                      Start it as:  TZ=UTC bin/relayer --config <config>
+                      TZ=UTC is mandatory, not tidiness: deadlines are stored as
+                      local wall-clock in a timestamp-without-time-zone column,
+                      so a non-UTC host skews every timeout by its offset.
   relay-watcher.sh    stopgap that watches both chains. Drives recv+ack only;
                       it does NOT build timeouts, so a packet nobody can deliver
                       leaves escrow open until someone drives the timeout by hand.
