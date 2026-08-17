@@ -5,9 +5,24 @@
 # retrying and crash-resume; qbftproofapi answers exactly one RPC,
 # proofapi.ProofApiService/RelayByTx, and constructs the proofs.
 #
+# ⚠️ This targets the RETIRED devnet pair (cbdc_1449999-1 <-> the besu-devnet
+# rig). The live corridor is Scenario B -- use relayer-config.scenb.yml. Kept
+# because it is the only record of that leg's wiring, and because the retired
+# devnet's rows are still what the shared 'relayer' database collides against
+# (see the postgres note below).
+#
 # Run:
-#   bin/relayer --config scripts/corridor/relayer-config.yml
-# with qbftattestor and qbftproofapi already up.
+#   TZ=UTC bin/relayer --config scripts/corridor/relayer-config.yml
+# with an attestor and qbftproofapi already up.
+#
+# This leg predates DEC-32 and was driven by cmd/qbftattestor, the first-party
+# sidecar. Scenario B runs upstream cosmos/ibc-attestor instead; both serve
+# ibc_attestor.AttestationService, so qbftproofapi is indifferent to which one
+# answers -- see x/qbftclient/attestor/attestorpb/service.go.
+#
+# 🔴 TZ=UTC is not optional, on this leg either. The relayer stores packet
+# deadlines as local wall-clock in a `timestamp without time zone` column, so any
+# non-UTC host skews every timeout by its offset.
 
 postgres:
   hostname: 'localhost'

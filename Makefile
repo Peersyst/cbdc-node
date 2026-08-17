@@ -105,6 +105,19 @@ install: go.sum
 build:
 	go build $(BUILD_FLAGS) -o ./bin/cbdcd ./cmd/cbdcd
 
+# The operator binaries a corridor leg needs, on top of the chain daemon. A
+# separate target rather than more lines in `build`: that target means "the chain
+# daemon" to scripts/ibcv2-devnet/up.sh and to the runbook's T3.2, and
+# build-rocksdb recurses into it — a corridor tool has no business being rebuilt
+# by a RocksDB chain build.
+#
+# qbftattestor is deliberately absent: the attestor runs from a published image
+# (DEC-32 adopted cosmos/ibc-attestor), and cmd/qbftattestor is the standby path.
+build-corridor: build
+	go build $(BUILD_FLAGS) -o ./bin/qbftinit ./cmd/qbftinit
+	go build $(BUILD_FLAGS) -o ./bin/qbftproofapi ./cmd/qbftproofapi
+	go build $(BUILD_FLAGS) -o ./bin/attestcheck ./cmd/attestcheck
+
 build-rocksdb:
 	# Make sure to run this command with root permission
 	CGO_ENABLED=1 CGO_CFLAGS="-I/usr/include" \

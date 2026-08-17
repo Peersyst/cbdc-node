@@ -8,8 +8,12 @@
 #
 # It is a corridor operator's tool, not part of the chain. Nothing here signs for
 # anyone but the configured relayer key, and a relayer cannot forge a transfer --
-# the proofs come from qbftproofapi and the attestations from qbftattestor, which
-# signs only what it has independently verified.
+# the proofs come from qbftproofapi and the attestations from the attestor
+# sidecar, which signs only what it has independently verified against its own
+# view of cbdc-node. Deliberately not named here: this script drives whichever
+# attestor qbftproofapi is pointed at (upstream cosmos/ibc-attestor on the
+# Scenario B leg per DEC-32, cmd/qbftattestor on the retired devnet), and it
+# never talks to either one directly.
 #
 # Usage:
 #   scripts/corridor/relay-watcher.sh

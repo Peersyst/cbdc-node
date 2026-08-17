@@ -9,8 +9,21 @@
 # than loudly.
 #
 # Run:
-#   bin/relayer --config scripts/corridor/relayer-config.scenb.yml
-# with qbftattestor and qbftproofapi already up.
+#   TZ=UTC bin/relayer --config scripts/corridor/relayer-config.scenb.yml
+# with the attestor and qbftproofapi already up -- which is what
+# scripts/corridor/up-corridor.sh starts.
+#
+# The attestor on THIS leg is upstream cosmos/ibc-attestor (DEC-32), configured
+# by attestor-upstream.scenb.toml, NOT cmd/qbftattestor. The relayer cannot tell
+# the difference -- it only ever talks to qbftproofapi -- but an operator reading
+# this to bring the leg up by hand can, and starting the wrong one produces
+# signatures the light client rejects as an unknown signer.
+#
+# 🔴 TZ=UTC is not optional. The relayer stores packet deadlines as local
+# wall-clock in a `timestamp without time zone` column, so any non-UTC host
+# skews every timeout by its offset -- this machine is Europe/Madrid, which
+# spends 1-2h of a 23h timeout budget before a packet is even sent. The same
+# guard is on the Cosmos<->Cosmos devnet at scripts/ibcv2-devnet/up.sh:238.
 
 postgres:
   hostname: 'localhost'
