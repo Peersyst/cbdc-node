@@ -10,6 +10,7 @@ import (
 
 	"github.com/peersyst/cbdc-node/x/qbftclient/attestor"
 	pb "github.com/peersyst/cbdc-node/x/qbftclient/attestor/aggregatorpb"
+	apb "github.com/peersyst/cbdc-node/x/qbftclient/attestor/attestorpb"
 )
 
 // aggregatorServer speaks the AggregatorService gRPC interface that upstream's
@@ -114,6 +115,12 @@ func serveGRPC(addr string, s *server) error {
 	}
 	srv := grpc.NewServer()
 	pb.RegisterAggregatorServiceServer(srv, &aggregatorServer{s: s})
-	log.Printf("aggregator gRPC (AggregatorService) on %s", addr)
+	// Both interfaces on one port. AttestationService is what cmd/qbftproofapi
+	// speaks and what cosmos/ibc-attestor serves natively, so serving it here
+	// makes the two sidecars swappable by address alone -- in both directions.
+	// AggregatorService stays for upstream `cosmos-to-eth`, which speaks only
+	// that, and which cannot express receipt absence over it.
+	apb.RegisterAttestationServiceServer(srv, &attestationServer{s: s})
+	log.Printf("attestor gRPC on %s (AttestationService + AggregatorService)", addr)
 	return srv.Serve(lis)
 }

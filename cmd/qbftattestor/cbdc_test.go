@@ -113,7 +113,7 @@ func TestProvenAbsent_RefusesEmptyAnswerWithoutProof(t *testing.T) {
 }
 
 func TestProvenAbsent_RefusesFloatingHeightWithoutAsking(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("height < 2 must be refused before the node is even consulted")
 	}))
 	defer srv.Close()
@@ -139,7 +139,7 @@ func TestAttestAbsence_SignsTheNonMembershipShape(t *testing.T) {
 	srv := fakeNode(t, provenEmpty, nil)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
-	s := &server{key: key, chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
+	s := &server{key: attestor.NewLocalSigner(key), chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
 
 	req := httptest.NewRequest(http.MethodPost, "/attest/absence", strings.NewReader(`{"height":7,"sequences":[3]}`))
 	rec := httptest.NewRecorder()
@@ -151,7 +151,7 @@ func TestAttestAbsence_SignsTheNonMembershipShape(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 
-	want, err := attestor.PacketProof(key, 7, []attestor.PacketCompact{{
+	want, err := attestor.PacketProof(attestor.NewLocalSigner(key), 7, []attestor.PacketCompact{{
 		Path: attestor.ReceiptPathHash("qbftclient-0", 3),
 		// Commitment stays zero: that IS the absence claim.
 	}})
@@ -165,7 +165,7 @@ func TestAttestAbsence_RefusesWhenReceiptExists(t *testing.T) {
 	srv := fakeNode(t, resp, nil)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
-	s := &server{key: key, chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
+	s := &server{key: attestor.NewLocalSigner(key), chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
 
 	req := httptest.NewRequest(http.MethodPost, "/attest/absence", strings.NewReader(`{"height":7,"sequences":[3]}`))
 	rec := httptest.NewRecorder()
@@ -180,7 +180,7 @@ func TestAttestAck_RefusesAbsentAck(t *testing.T) {
 	srv := fakeNode(t, abciResponse{Code: 0, Value: "", Height: "7"}, nil)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
-	s := &server{key: key, chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
+	s := &server{key: attestor.NewLocalSigner(key), chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
 
 	req := httptest.NewRequest(http.MethodPost, "/attest/ack", strings.NewReader(`{"height":7,"sequences":[3]}`))
 	rec := httptest.NewRecorder()
@@ -197,7 +197,7 @@ func TestAttestAck_SignsTheStoredCommitment(t *testing.T) {
 	}, nil)
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
-	s := &server{key: key, chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
+	s := &server{key: attestor.NewLocalSigner(key), chain: &cbdcClient{rpc: srv.URL}, client: "qbftclient-0"}
 
 	req := httptest.NewRequest(http.MethodPost, "/attest/ack", strings.NewReader(`{"height":7,"sequences":[3]}`))
 	rec := httptest.NewRecorder()
@@ -208,7 +208,7 @@ func TestAttestAck_SignsTheStoredCommitment(t *testing.T) {
 		Proof string `json:"proof"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
-	want, err := attestor.PacketProof(key, 7, []attestor.PacketCompact{{
+	want, err := attestor.PacketProof(attestor.NewLocalSigner(key), 7, []attestor.PacketCompact{{
 		Path:       attestor.AckPathHash("qbftclient-0", 3),
 		Commitment: stored,
 	}})

@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package ibc_attestor;
+
+option go_package = "github.com/peersyst/cbdc-node/x/qbftclient/attestor/attestorpb";
+
+// Attestation is a single attestation from a given block height for the requested data.
+//
+// Vendored from cosmos/ibc-attestor proto/ibc_attestor/attestation.proto.
+// Only go_package differs; the wire shape must stay byte-identical or the
+// generated client cannot talk to the upstream sidecar.
+//
+// NOTE the difference from aggregator.AggregatedAttestation, which is otherwise
+// field-for-field the same: this carries ONE signature, because a single
+// attestor produces one. Combining m-of-n is the aggregator's job, so callers
+// wrap this as a one-element list when building AttestationProof.
+message Attestation {
+  // The height of the attestation
+  uint64 height = 1;
+  // The timestamp of the block
+  optional uint64 timestamp = 2;
+  // The attested data
+  bytes attested_data = 3;
+  // The attestation signature
+  bytes signature = 4;
+}

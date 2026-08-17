@@ -41,7 +41,6 @@
 package attestor
 
 import (
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"fmt"
 
@@ -112,18 +111,11 @@ func Digest(data []byte, tag byte) [32]byte {
 
 // Sign produces the 65-byte r||s||v signature the contract expects.
 //
-// go-ethereum emits v as 0/1; OpenZeppelin's ECDSA.recover requires 27/28 and
-// rejects anything else, so the shift is mandatory rather than cosmetic.
-func Sign(key *ecdsa.PrivateKey, digest [32]byte) ([]byte, error) {
-	sig, err := crypto.Sign(digest[:], key)
-	if err != nil {
-		return nil, fmt.Errorf("sign: %w", err)
-	}
-	if len(sig) != 65 {
-		return nil, fmt.Errorf("expected 65-byte signature, got %d", len(sig))
-	}
-	sig[64] += 27
-	return sig, nil
+// The 27/28 shift and the key custody both live in the Signer implementation
+// now (see signer.go) -- this stays as the package's signing entry point so the
+// call sites read the same as they always did.
+func Sign(s Signer, digest [32]byte) ([]byte, error) {
+	return s.Sign(digest)
 }
 
 // EncodeProof returns abi.encode(AttestationProof{data, signatures}), which is
@@ -137,7 +129,7 @@ func EncodeProof(data []byte, signatures [][]byte) ([]byte, error) {
 }
 
 // StateProof builds a signed update-client message for (height, timestamp).
-func StateProof(key *ecdsa.PrivateKey, height, timestamp uint64) ([]byte, error) {
+func StateProof(key Signer, height, timestamp uint64) ([]byte, error) {
 	data, err := EncodeState(height, timestamp)
 	if err != nil {
 		return nil, fmt.Errorf("encode state: %w", err)
@@ -150,7 +142,7 @@ func StateProof(key *ecdsa.PrivateKey, height, timestamp uint64) ([]byte, error)
 }
 
 // PacketProof builds a signed membership proof for the given packets at height.
-func PacketProof(key *ecdsa.PrivateKey, height uint64, packets []PacketCompact) ([]byte, error) {
+func PacketProof(key Signer, height uint64, packets []PacketCompact) ([]byte, error) {
 	data, err := EncodePackets(height, packets)
 	if err != nil {
 		return nil, fmt.Errorf("encode packets: %w", err)

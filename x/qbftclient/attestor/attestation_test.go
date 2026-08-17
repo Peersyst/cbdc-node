@@ -67,7 +67,7 @@ func TestSign_UsesEthereumVRange(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 
-	sig, err := Sign(key, Digest([]byte("x"), TagState))
+	sig, err := Sign(NewLocalSigner(key), Digest([]byte("x"), TagState))
 	require.NoError(t, err)
 	require.Len(t, sig, 65)
 	require.Contains(t, []byte{27, 28}, sig[64])
@@ -79,7 +79,7 @@ func TestSign_RecoversToTheAttestorAddress(t *testing.T) {
 	want := crypto.PubkeyToAddress(key.PublicKey)
 
 	digest := Digest([]byte("attestation"), TagPacket)
-	sig, err := Sign(key, digest)
+	sig, err := Sign(NewLocalSigner(key), digest)
 	require.NoError(t, err)
 
 	// Undo the OZ shift the way the contract's recover does.
@@ -126,7 +126,7 @@ func TestPacketProof_RoundTrips(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	require.NoError(t, err)
 
-	proof, err := PacketProof(key, 42, []PacketCompact{{
+	proof, err := PacketProof(NewLocalSigner(key), 42, []PacketCompact{{
 		Path:       PathHash("qbftclient-0", 1),
 		Commitment: [32]byte{0xac, 0x17},
 	}})

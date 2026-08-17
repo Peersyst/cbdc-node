@@ -1,25 +1,25 @@
 // Command qbftattestor is the attestor sidecar for the outbound corridor leg.
 //
-// WHAT IT IS FOR
+// # WHAT IT IS FOR
 //
 // The spoke's AttestationLightClient does not verify cbdc-node's consensus. It
 // verifies m-of-n signatures asserting that a height had a timestamp, or that a
 // packet commitment existed. Something has to produce those signatures, and that
 // something is this process.
 //
-// THE ONE RULE THAT MATTERS
+// # THE ONE RULE THAT MATTERS
 //
 // An attestor NEVER signs what it is told. It signs what it has independently
 // verified against its own view of cbdc-node. The relayer asks "please attest
 // height H"; this process queries cbdc-node itself, and signs only its own
 // answer. If it signed the caller's claims, the relayer could mint vouchers out
-// of nothing and the entire trust model would be theatre -- the signature would
+// of nothing and the entire trust model would be theater -- the signature would
 // attest to the relayer's honesty rather than the chain's state.
 //
 // That is why this is a separate process from the relayer, holds the only key,
 // and exposes no endpoint that accepts a timestamp or a commitment as input.
 //
-// FREEZE SAFETY
+// # FREEZE SAFETY
 //
 // Signing two different timestamps for one height freezes the client
 // permanently, with no unfreeze. Binding the signature itself to a chain
@@ -47,7 +47,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -57,6 +56,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -65,7 +65,9 @@ import (
 )
 
 type server struct {
-	key    *ecdsa.PrivateKey
+	// key is the Signer, not a raw private key: custody is the backend's
+	// concern (see x/qbftclient/attestor/signer.go), not this process's.
+	key    attestor.Signer
 	chain  *cbdcClient
 	client string // the cbdc-node client id packets are sent from
 
@@ -134,8 +136,12 @@ func main() {
 		log.Fatalf("bad key: %v", err)
 	}
 
+	// Local custody is still the default; -kms-key-id selects a remote backend
+	// once one is implemented. The rest of the process cannot tell them apart.
+	signer := attestor.NewLocalSigner(key)
+
 	s := &server{
-		key:     key,
+		key:     signer,
 		chain:   &cbdcClient{rpc: *rpc},
 		client:  *clientID,
 		seen:    map[uint64]uint64{},
@@ -178,7 +184,7 @@ func main() {
 		log.Fatalf("state: %v", err)
 	}
 
-	log.Printf("attestor %s", crypto.PubkeyToAddress(key.PublicKey))
+	log.Printf("attestor %s", signer.Address())
 	log.Printf("verifying against %s, signing for client %s", *rpc, *clientID)
 	log.Printf("bound to chain %s (confirmed by node), attesting for light client %s on EVM chain %d", *cbdcChainID, *lightCli, *besuChainID)
 	log.Printf("listening on %s", *listen)
@@ -196,9 +202,20 @@ func main() {
 	http.HandleFunc("/attest/ack", s.attestAck)
 	http.HandleFunc("/attest/absence", s.attestAbsence)
 	http.HandleFunc("/address", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]string{"address": crypto.PubkeyToAddress(key.PublicKey).Hex()})
+		writeJSON(w, map[string]string{"address": signer.Address().Hex()})
 	})
-	log.Fatal(http.ListenAndServe(*listen, nil))
+	// An explicit Server rather than ListenAndServe: the default has no timeouts
+	// at all, so a client that opens a connection and never finishes its headers
+	// holds a goroutine for as long as it likes. This process holds the attestor
+	// key, so starving it is worth a stranger's while.
+	srv := &http.Server{
+		Addr:              *listen,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	log.Fatal(srv.ListenAndServe())
 }
 
 // attestState signs (height, timestamp) where the timestamp is READ FROM THE
@@ -242,6 +259,15 @@ func (s *server) attestState(w http.ResponseWriter, r *http.Request) {
 // attestPacket signs a membership claim only after reading the commitment out of
 // cbdc-node's own store at that height. The caller supplies the sequence; the
 // commitment is ours.
+//
+// The near-duplicate of attestAck is deliberate. Folding them into one helper
+// parameterised by path builder would save ~30 lines and introduce the one
+// mistake this file cannot afford: CommitmentPath/PathHash and AckPath/
+// AckPathHash must never be crossed, and a signature over the wrong path hash
+// verifies against nothing. Two explicit handlers keep that pairing local and
+// readable. dupl is right about the shape and wrong about the trade.
+//
+//nolint:dupl // parallel-by-design; see note above
 func (s *server) attestPacket(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Height   uint64   `json:"height"`
@@ -281,6 +307,15 @@ func (s *server) attestPacket(w http.ResponseWriter, r *http.Request) {
 // (and with it the escrow hold) for a delivered packet. Same discipline as
 // attestPacket: the caller supplies sequences, the ack commitment is read from
 // our own node, and an ABSENT ack is an error, never a zero.
+//
+// The near-duplicate of attestAck is deliberate. Folding them into one helper
+// parameterised by path builder would save ~30 lines and introduce the one
+// mistake this file cannot afford: CommitmentPath/PathHash and AckPath/
+// AckPathHash must never be crossed, and a signature over the wrong path hash
+// verifies against nothing. Two explicit handlers keep that pairing local and
+// readable. dupl is right about the shape and wrong about the trade.
+//
+//nolint:dupl // parallel-by-design; see note above
 func (s *server) attestAck(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Height   uint64   `json:"height"`
