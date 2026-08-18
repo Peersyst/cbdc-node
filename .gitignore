@@ -7,6 +7,10 @@ release/
 .DS_Store
 
 
+.hnld/
+.hnld-*/
+.hnld.bak-*/
+# Node homes from before the cbdcd -> hnld rename; still on disk locally.
 .cbdcd/
 .cbdcd-*/
 .cbdcd.bak-*/

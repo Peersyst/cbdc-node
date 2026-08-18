@@ -65,7 +65,7 @@ build_tags_comma_sep := $(subst $(whitespace),$(comma),$(build_tags))
 # process linker flags
 
 ldflags = -X github.com/cosmos/cosmos-sdk/version.Name=cbdc \
-		  -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd \
+		  -X github.com/cosmos/cosmos-sdk/version.AppName=hnld \
 		  -X github.com/cosmos/cosmos-sdk/version.Version=$(VERSION) \
 		  -X github.com/cosmos/cosmos-sdk/version.Commit=$(COMMIT) \
 		  -X "github.com/cosmos/cosmos-sdk/version.BuildTags=$(build_tags_comma_sep)" \
@@ -100,10 +100,10 @@ endif
 all: install lint
 
 install: go.sum
-	go install -mod=readonly $(BUILD_FLAGS) ./cmd/cbdcd
+	go install -mod=readonly $(BUILD_FLAGS) ./cmd/hnld
 
 build:
-	go build $(BUILD_FLAGS) -o ./bin/cbdcd ./cmd/cbdcd
+	go build $(BUILD_FLAGS) -o ./bin/hnld ./cmd/hnld
 
 # The operator binaries a corridor leg needs, on top of the chain daemon. A
 # separate target rather than more lines in `build`: that target means "the chain

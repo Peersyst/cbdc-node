@@ -15,8 +15,8 @@ const (
 
 var (
 	LocalnetChainID = testconstants.ChainID{
-		ChainID:    "cbdc_1449999-1",
-		EVMChainID: 1449999,
+		ChainID:    "hnl_3402026-1",
+		EVMChainID: 3402026,
 	}
 
 	ExampleChainCoinInfo = map[testconstants.ChainID]evmtypes.EvmCoinInfo{

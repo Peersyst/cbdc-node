@@ -10,7 +10,7 @@
     "delivered, leaving a commitment open behind money that had moved.",
     "",
     "Get the Cosmos key with:",
-    "  bin/cbdcd keys unsafe-export-eth-key relayer --keyring-backend test --home .cbdcd-rig",
+    "  bin/hnld keys unsafe-export-eth-key relayer --keyring-backend test --home .hnld-rig",
     "",
     "relayer-keys.json is gitignored. Never commit a filled-in copy."
   ],

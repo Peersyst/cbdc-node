@@ -40,8 +40,8 @@ ROUTER="${ROUTER:-}"                                   # auto-derived from the f
 ATTESTOR_IMAGE="${ATTESTOR_IMAGE:-ghcr.io/cosmos/ibc-attestor@sha256:eb582319b789802e7bd352988fcb6d5dc393218fb546c302ac815600f7eeb7ed}"
 
 CORRIDOR_HOME="${CORRIDOR_HOME:-$PWD}"
-CBDC_HOME="${CBDC_HOME:-$CORRIDOR_HOME/.cbdcd-honduras}"
-CBDCD="${CBDCD:-$CORRIDOR_HOME/bin/cbdcd}"
+CBDC_HOME="${CBDC_HOME:-$CORRIDOR_HOME/.hnld-honduras}"
+HNLD="${HNLD:-$CORRIDOR_HOME/bin/hnld}"
 
 # ── Derived: EVM chain id lives inside the cosmos chain id ───────────────────
 # Format is <name>_<evm-id>-<epoch>. Deriving it is what makes the 1449999
@@ -114,7 +114,7 @@ if [ -n "$ROUTER" ] && command -v cast >/dev/null 2>&1; then
 fi
 
 # ── Derived: signer addresses ────────────────────────────────────────────────
-RELAYER_ADDR=$("$CBDCD" keys show "$RELAYER_KEY_NAME" -a \
+RELAYER_ADDR=$("$HNLD" keys show "$RELAYER_KEY_NAME" -a \
   --keyring-backend test --home "$CBDC_HOME" 2>/dev/null || true)
 
 KEYSTORE="${KEYSTORE:-$CORRIDOR_HOME/scripts/corridor/attestor-keystore.scenb}"
@@ -132,7 +132,7 @@ STATE_DIR="${STATE_DIR:-$LEG_DIR/attestor-state}"
 ATTESTOR_GRPC="${ATTESTOR_GRPC:-127.0.0.1:8093}"
 PROOF_API="${PROOF_API:-127.0.0.1:8888}"
 
-export CBDC_CHAIN CBDC_RPC CBDC_HOME CBDCD EVM_CHAIN_ID \
+export CBDC_CHAIN CBDC_RPC CBDC_HOME HNLD EVM_CHAIN_ID \
        BESU_RPC BESU_CHAIN CBDC_CLIENT BESU_CLIENT \
        ROUTER TRANSFER LIGHT_CLIENT \
        RELAYER_KEY_NAME RELAYER_ADDR \

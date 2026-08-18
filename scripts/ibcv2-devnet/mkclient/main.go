@@ -1,5 +1,5 @@
 // mkclient emits the 07-tendermint client_state.json / consensus_state.json
-// pair that `cbdcd tx ibc client create` expects, built from a live
+// pair that `hnld tx ibc client create` expects, built from a live
 // counterparty node. Hand-writing these is error prone, mostly because of the
 // ics23 proof specs.
 package main

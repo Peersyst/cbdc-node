@@ -13,7 +13,7 @@ set -euo pipefail
 
 DEVNET="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${REPO:-$(cd "$DEVNET/../.." && pwd)}"
-CBDCD="$REPO/bin/cbdcd"
+HNLD="$REPO/bin/hnld"
 RELAYER_BIN="${RELAYER_BIN:-$DEVNET/bin/relayer}"
 PROOF_API_IMAGE="${PROOF_API_IMAGE:-proof-api:local}"
 SIMD_IMAGE="${SIMD_IMAGE:-ghcr.io/cosmos/ibc-go-simd:main}"
@@ -26,7 +26,7 @@ PG_PORT=42500
 log() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 require() {
-	[ -x "$CBDCD" ] || { echo "missing $CBDCD — run 'make build' in $REPO" >&2; exit 1; }
+	[ -x "$HNLD" ] || { echo "missing $HNLD — run 'make build' in $REPO" >&2; exit 1; }
 	[ -x "$RELAYER_BIN" ] || { echo "set RELAYER_BIN to the cosmos/ibc-relayer binary" >&2; exit 1; }
 	[ -x "$MKCLIENT" ] || { echo "missing $MKCLIENT — build it from ./mkclient" >&2; exit 1; }
 	docker image inspect "$PROOF_API_IMAGE" >/dev/null 2>&1 || { echo "missing image $PROOF_API_IMAGE" >&2; exit 1; }
@@ -50,7 +50,7 @@ wait_height() { # wait_height <rpc> <name>
 	echo "  $2 never produced blocks" >&2; return 1
 }
 
-txa() { $CBDCD tx "$@" --keyring-backend test --gas 500000 --fees 0axrp -y -o json | jq -r .txhash; }
+txa() { $HNLD tx "$@" --keyring-backend test --gas 500000 --fees 0axrp -y -o json | jq -r .txhash; }
 simd() { docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/data \
 	-v "$DEVNET/chain-c:/data" "$SIMD_IMAGE" "$@" --home /data --node http://127.0.0.1:26857; }
 
@@ -76,11 +76,11 @@ create_path() {
 	sleep 6
 
 	local ida idb
-	ida=$($CBDCD q ibc client states --node "$ra" -o json | jq -r '.client_states[-1].client_id')
+	ida=$($HNLD q ibc client states --node "$ra" -o json | jq -r '.client_states[-1].client_id')
 	if [ "$hb" = "simd" ]; then
 		idb=$(simd q ibc client states -o json 2>/dev/null | jq -r '.client_states[-1].client_id')
 	else
-		idb=$($CBDCD q ibc client states --node "$rb" -o json | jq -r '.client_states[-1].client_id')
+		idb=$($HNLD q ibc client states --node "$rb" -o json | jq -r '.client_states[-1].client_id')
 	fi
 
 	# "aWJj" is base64("ibc"); the trailing empty element matches ibc-go's
@@ -124,17 +124,17 @@ log "creating relayer keys"
 # stock SDK decorators, so such accounts are accepted even though the chain's
 # own keys are eth_secp256k1.
 for h in "$A_HOME" "$B_HOME"; do
-	$CBDCD keys add rly --algo secp256k1 --keyring-backend test --home "$h" >/dev/null 2>&1
+	$HNLD keys add rly --algo secp256k1 --keyring-backend test --home "$h" >/dev/null 2>&1
 done
-RLY_A=$($CBDCD keys show rly -a --keyring-backend test --home "$A_HOME")
-RLY_B=$($CBDCD keys show rly -a --keyring-backend test --home "$B_HOME")
-KEY_A=$( printf 'y\ny\n' | $CBDCD keys export rly --unarmored-hex --unsafe --keyring-backend test --home "$A_HOME" 2>/dev/null | tail -1)
-KEY_B=$( printf 'y\ny\n' | $CBDCD keys export rly --unarmored-hex --unsafe --keyring-backend test --home "$B_HOME" 2>/dev/null | tail -1)
+RLY_A=$($HNLD keys show rly -a --keyring-backend test --home "$A_HOME")
+RLY_B=$($HNLD keys show rly -a --keyring-backend test --home "$B_HOME")
+KEY_A=$( printf 'y\ny\n' | $HNLD keys export rly --unarmored-hex --unsafe --keyring-backend test --home "$A_HOME" 2>/dev/null | tail -1)
+KEY_B=$( printf 'y\ny\n' | $HNLD keys export rly --unarmored-hex --unsafe --keyring-backend test --home "$B_HOME" 2>/dev/null | tail -1)
 RLY_C=$(docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/data -v "$DEVNET/chain-c:/data" "$SIMD_IMAGE" keys show relayer -a --keyring-backend test --home /data | tr -d '\r')
 KEY_C=$( printf 'y\ny\n' | docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/data -v "$DEVNET/chain-c:/data" "$SIMD_IMAGE" keys export relayer --unarmored-hex --unsafe --keyring-backend test --home /data 2>/dev/null | tail -1 | tr -d '\r')
 
-$CBDCD tx bank send alice "$RLY_A" 1000000000000000000000axrp --from alice --home "$A_HOME" --chain-id "$A_ID" --node "$A_RPC" --keyring-backend test --gas 300000 --fees 0axrp -y >/dev/null
-$CBDCD tx bank send alice "$RLY_B" 1000000000000000000000axrp --from alice --home "$B_HOME" --chain-id "$B_ID" --node "$B_RPC" --keyring-backend test --gas 300000 --fees 0axrp -y >/dev/null
+$HNLD tx bank send alice "$RLY_A" 1000000000000000000000axrp --from alice --home "$A_HOME" --chain-id "$A_ID" --node "$A_RPC" --keyring-backend test --gas 300000 --fees 0axrp -y >/dev/null
+$HNLD tx bank send alice "$RLY_B" 1000000000000000000000axrp --from alice --home "$B_HOME" --chain-id "$B_ID" --node "$B_RPC" --keyring-backend test --gas 300000 --fees 0axrp -y >/dev/null
 sleep 6
 
 log "creating IBC v2 paths"

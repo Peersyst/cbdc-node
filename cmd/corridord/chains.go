@@ -17,7 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 )
 
-// Both clients shell out to cast/cbdcd for anything that signs or proves.
+// Both clients shell out to cast/hnld for anything that signs or proves.
 // That is deliberate: this daemon owns orchestration, not custody, and the
 // proving tools are the ones already exercised against the live rig.
 
@@ -528,7 +528,7 @@ func solidityTuple(packetHex string) (string, error) {
 }
 
 // relayInbound proves a Besu packet and delivers it on cbdc-node. qbftrelay
-// emits an UNSIGNED tx; cbdcd signs it. This daemon never holds the key.
+// emits an UNSIGNED tx; hnld signs it. This daemon never holds the key.
 func (d *driver) relayInbound(ctx context.Context, p sendPacket) error {
 	conv, err := run(ctx, "go", "run", "./cmd/packetconv", "-besu-rpc", d.cfg.besuRPC, "-tx", p.txHash)
 	if err != nil {
@@ -549,7 +549,7 @@ func (d *driver) relayInbound(ctx context.Context, p sendPacket) error {
 // deliverToCbdc proves a message out of Besu at its current head and submits it
 // on cbdc-node -- the shared tail of receives and acks. extra is passed through
 // to qbftrelay (e.g. -as-ack -ack-hex ...). qbftrelay emits an UNSIGNED tx;
-// cbdcd signs it. This daemon never holds the key.
+// hnld signs it. This daemon never holds the key.
 func (d *driver) deliverToCbdc(ctx context.Context, seq uint64, pktHex string, extra ...string) error {
 	trusted, err := d.cbdcClientHeight(ctx)
 	if err != nil {
@@ -587,12 +587,12 @@ func (d *driver) deliverToCbdc(ctx context.Context, seq uint64, pktHex string, e
 	}
 
 	signed := unsigned + ".signed"
-	if _, err := run(ctx, "./bin/cbdcd", "--home", d.cfg.cbdcHome, "tx", "sign", unsigned,
+	if _, err := run(ctx, "./bin/hnld", "--home", d.cfg.cbdcHome, "tx", "sign", unsigned,
 		"--from", d.cfg.keyName, "--keyring-backend", "test", "--chain-id", d.cfg.cbdcChain,
 		"--output-document", signed); err != nil {
 		return fmt.Errorf("sign: %w", err)
 	}
-	out, err := run(ctx, "./bin/cbdcd", "--home", d.cfg.cbdcHome, "tx", "broadcast", signed, "--output", "json")
+	out, err := run(ctx, "./bin/hnld", "--home", d.cfg.cbdcHome, "tx", "broadcast", signed, "--output", "json")
 	if err != nil {
 		return fmt.Errorf("broadcast: %w", err)
 	}
@@ -603,7 +603,7 @@ func (d *driver) deliverToCbdc(ctx context.Context, seq uint64, pktHex string, e
 }
 
 func (d *driver) cbdcClientHeight(ctx context.Context) (uint64, error) {
-	out, err := run(ctx, "./bin/cbdcd", "--home", d.cfg.cbdcHome, "q", "ibc", "client", "state", d.cfg.cbdcCli, "--output", "json")
+	out, err := run(ctx, "./bin/hnld", "--home", d.cfg.cbdcHome, "q", "ibc", "client", "state", d.cfg.cbdcCli, "--output", "json")
 	if err != nil {
 		return 0, err
 	}

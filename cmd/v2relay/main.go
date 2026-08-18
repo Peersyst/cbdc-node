@@ -26,10 +26,10 @@
 //	v2relay --src-rpc http://127.0.0.1:26657 --src-client 07-tendermint-0 \
 //	        --sequence 1 --packet-hex <hex> --signer <bech32> --out unsigned.json
 //
-// Then sign and broadcast with cbdcd:
+// Then sign and broadcast with hnld:
 //
-//	cbdcd tx sign unsigned.json --from alice ... --output-document signed.json
-//	cbdcd tx broadcast signed.json ...
+//	hnld tx sign unsigned.json --from alice ... --output-document signed.json
+//	hnld tx broadcast signed.json ...
 package main
 
 import (

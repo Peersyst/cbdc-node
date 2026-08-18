@@ -5,7 +5,7 @@ set -euo pipefail
 
 REPO="${REPO:-/home/alvaro-laptop/work/cbdc/cbdc-node}"
 DEVNET="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CBDCD="$REPO/bin/cbdcd"
+HNLD="$REPO/bin/hnld"
 
 KEYRING="test"
 KEYALGO="eth_secp256k1"
@@ -25,17 +25,17 @@ setup_chain() {
 
 	rm -rf "$HOMEDIR"
 
-	$CBDCD --home "$HOMEDIR" config set client chain-id "$CHAINID" --chain-id "$CHAINID"
-	$CBDCD --home "$HOMEDIR" config set client keyring-backend "$KEYRING"
+	$HNLD --home "$HOMEDIR" config set client chain-id "$CHAINID" --chain-id "$CHAINID"
+	$HNLD --home "$HOMEDIR" config set client keyring-backend "$KEYRING"
 
-	$CBDCD --home "$HOMEDIR" keys add alice --keyring-backend "$KEYRING" --algo "$KEYALGO" >/dev/null 2>&1
-	$CBDCD --home "$HOMEDIR" keys add relayer --keyring-backend "$KEYRING" --algo "$KEYALGO" >/dev/null 2>&1
+	$HNLD --home "$HOMEDIR" keys add alice --keyring-backend "$KEYRING" --algo "$KEYALGO" >/dev/null 2>&1
+	$HNLD --home "$HOMEDIR" keys add relayer --keyring-backend "$KEYRING" --algo "$KEYALGO" >/dev/null 2>&1
 
-	$CBDCD --home "$HOMEDIR" init "$NAME" -o --chain-id "$CHAINID" >/dev/null 2>&1
+	$HNLD --home "$HOMEDIR" init "$NAME" -o --chain-id "$CHAINID" >/dev/null 2>&1
 
 	local ALICE RELAYER
-	ALICE=$($CBDCD --home "$HOMEDIR" keys show alice -a --keyring-backend "$KEYRING")
-	RELAYER=$($CBDCD --home "$HOMEDIR" keys show relayer -a --keyring-backend "$KEYRING")
+	ALICE=$($HNLD --home "$HOMEDIR" keys show alice -a --keyring-backend "$KEYRING")
+	RELAYER=$($HNLD --home "$HOMEDIR" keys show relayer -a --keyring-backend "$KEYRING")
 
 	jq '.consensus.params["block"]["max_gas"]="10500000"' "$GENESIS" >"$TMP" && mv "$TMP" "$GENESIS"
 	jq '.app_state["crisis"]["constant_fee"]["denom"]="axrp"' "$GENESIS" >"$TMP" && mv "$TMP" "$GENESIS"
@@ -56,12 +56,12 @@ setup_chain() {
 	jq '.app_state["slashing"]["params"]["slash_fraction_downtime"]="0"' "$GENESIS" >"$TMP" && mv "$TMP" "$GENESIS"
 	jq '.app_state["cbdc"]["params"]["owner"]="'"$ALICE"'"' "$GENESIS" >"$TMP" && mv "$TMP" "$GENESIS"
 
-	$CBDCD --home "$HOMEDIR" genesis add-genesis-account "$ALICE" 1000000apoa,1000000000000000000000000000axrp --keyring-backend "$KEYRING"
-	$CBDCD --home "$HOMEDIR" genesis add-genesis-account "$RELAYER" 1000000000000000000000000000axrp --keyring-backend "$KEYRING"
+	$HNLD --home "$HOMEDIR" genesis add-genesis-account "$ALICE" 1000000apoa,1000000000000000000000000000axrp --keyring-backend "$KEYRING"
+	$HNLD --home "$HOMEDIR" genesis add-genesis-account "$RELAYER" 1000000000000000000000000000axrp --keyring-backend "$KEYRING"
 
-	$CBDCD --home "$HOMEDIR" genesis gentx alice 1000000apoa --fees 0axrp --gas 1000000 --keyring-backend "$KEYRING" --chain-id "$CHAINID" >/dev/null 2>&1
-	$CBDCD --home "$HOMEDIR" genesis collect-gentxs >/dev/null 2>&1
-	$CBDCD --home "$HOMEDIR" genesis validate >/dev/null
+	$HNLD --home "$HOMEDIR" genesis gentx alice 1000000apoa --fees 0axrp --gas 1000000 --keyring-backend "$KEYRING" --chain-id "$CHAINID" >/dev/null 2>&1
+	$HNLD --home "$HOMEDIR" genesis collect-gentxs >/dev/null 2>&1
+	$HNLD --home "$HOMEDIR" genesis validate >/dev/null
 
 	# ports
 	sed -i "s|laddr = \"tcp://127.0.0.1:26657\"|laddr = \"tcp://0.0.0.0:$((26657 + OFFSET))\"|" "$CONFIG"
@@ -102,7 +102,7 @@ start_chain() {
 	local HOMEDIR="$DEVNET/$NAME"
 	# shellcheck disable=SC1090
 	source "$DEVNET/$NAME.env"
-	nohup "$CBDCD" start --home "$HOMEDIR" --chain-id "$CHAIN_ID" \
+	nohup "$HNLD" start --home "$HOMEDIR" --chain-id "$CHAIN_ID" \
 		--log_level info --metrics \
 		--json-rpc.api eth,txpool,personal,net,debug,web3 \
 		>"$DEVNET/logs/$NAME.log" 2>&1 &

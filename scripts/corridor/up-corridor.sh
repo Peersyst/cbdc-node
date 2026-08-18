@@ -20,7 +20,7 @@ set -uo pipefail
 CBDC_RPC="${CBDC_RPC:-http://127.0.0.1:26657}"
 CBDC_CHAIN="${CBDC_CHAIN:-cbdc_1449999-1}"
 CBDC_HOME="${CBDC_HOME:?cbdc-node home required}"
-CBDCD="${CBDCD:-bin/cbdcd}"
+HNLD="${HNLD:-bin/hnld}"
 BESU_RPC="${BESU_RPC:?Besu JSON-RPC required}"
 BESU_CHAIN="${BESU_CHAIN:?Besu EVM chain id required}"
 ROUTER="${ROUTER:?ICS26Router address required}"
@@ -94,9 +94,9 @@ fi
 # acknowledgement whose packet was already delivered, which leaves the commitment
 # open behind money that has moved -- the exact state an escrow-only monitor
 # reports as settled.
-RELAYER_ADDR=$("$CBDCD" keys show "$RELAYER_KEY_NAME" -a --keyring-backend test --home "$CBDC_HOME" 2>/dev/null) \
+RELAYER_ADDR=$("$HNLD" keys show "$RELAYER_KEY_NAME" -a --keyring-backend test --home "$CBDC_HOME" 2>/dev/null) \
   || die "no key '$RELAYER_KEY_NAME' in the keyring. Create one PER LEG:
-  $CBDCD keys add $RELAYER_KEY_NAME --algo secp256k1 --keyring-backend test --home $CBDC_HOME"
+  $HNLD keys add $RELAYER_KEY_NAME --algo secp256k1 --keyring-backend test --home $CBDC_HOME"
 # awk rather than grep -P: PCRE is a GNU extension, absent on macOS and busybox,
 # and a guard that silently stops working off-Linux is worse than none.
 used_leg=$(awk -F'\t' -v addr="$RELAYER_ADDR" -v leg="$LEG" \
@@ -114,7 +114,7 @@ fi
 # msg-signer == tx-signer. Give it an eth-derived address while the relayer
 # signs from a cosmos-derived one and every ack fails, looking like a curve
 # incompatibility. It is not.
-case "$("$CBDCD" keys show "$RELAYER_KEY_NAME" --keyring-backend test --home "$CBDC_HOME" --output json 2>/dev/null | grep -o '"[a-z_0-9]*secp256k1"' | head -1)" in
+case "$("$HNLD" keys show "$RELAYER_KEY_NAME" --keyring-backend test --home "$CBDC_HOME" --output json 2>/dev/null | grep -o '"[a-z_0-9]*secp256k1"' | head -1)" in
   *eth_secp256k1*) echo "  warn attestor/relayer key '$RELAYER_KEY_NAME' is eth_secp256k1.
        That is fine for the watcher, but cosmos/ibc-relayer derives its address
        with cosmos rules, so -signer below must be the address IT derives, not
@@ -123,7 +123,7 @@ esac
 ok "relayer account for this leg: $RELAYER_ADDR"
 
 # ── Counterparty registration, with the asymmetry spelled out ────────────────
-if "$CBDCD" query ibc client counterparty-info "$CBDC_CLIENT" --node "$CBDC_RPC" >/dev/null 2>&1; then
+if "$HNLD" query ibc client counterparty-info "$CBDC_CLIENT" --node "$CBDC_RPC" >/dev/null 2>&1; then
   ok "counterparty already registered on $CBDC_CLIENT"
 else
   # 🔴 The two sides take DIFFERENT prefixes and both are irreversible.
@@ -131,12 +131,12 @@ else
   #    Cosmos: two elements ["aWJj", ""]          (below)
   #    Registering ["ibc",""] on Besu yields InvalidPathLength(1,2) and the
   #    client is unrecoverable.
-  "$CBDCD" tx ibc client add-counterparty "$CBDC_CLIENT" "$BESU_CLIENT" "aWJj" "" \
+  "$HNLD" tx ibc client add-counterparty "$CBDC_CLIENT" "$BESU_CLIENT" "aWJj" "" \
     --from "$RELAYER_KEY_NAME" --keyring-backend test --home "$CBDC_HOME" \
     --chain-id "$CBDC_CHAIN" --node "$CBDC_RPC" --gas 400000 --yes >/dev/null 2>&1 \
     || die "add-counterparty failed"
   sleep 6
-  "$CBDCD" query ibc client counterparty-info "$CBDC_CLIENT" --node "$CBDC_RPC" >/dev/null 2>&1 \
+  "$HNLD" query ibc client counterparty-info "$CBDC_CLIENT" --node "$CBDC_RPC" >/dev/null 2>&1 \
     || die "add-counterparty did not take"
   ok "counterparty registered: $CBDC_CLIENT -> $BESU_CLIENT"
 fi

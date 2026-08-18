@@ -31,7 +31,7 @@ func CosmosChainIDToEvmChainID(cosmosChainID string) (uint64, error) {
 }
 
 func MustGetDefaultNodeHome() string {
-	defaultNodeHome, err := clienthelpers.GetNodeHomeDirectory(".cbdcd")
+	defaultNodeHome, err := clienthelpers.GetNodeHomeDirectory(".hnld")
 	if err != nil {
 		panic(err)
 	}

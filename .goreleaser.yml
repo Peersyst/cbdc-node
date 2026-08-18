@@ -1,5 +1,7 @@
 version: 2
 
+project_name: hnld
+
 git:
   tag_sort: -version:creatordate
 
@@ -8,9 +10,9 @@ before:
     - go mod download
 
 builds:
-  - id: "cbdcd-darwin-amd64"
-    main: ./cmd/cbdcd
-    binary: bin/cbdcd
+  - id: "hnld-darwin-amd64"
+    main: ./cmd/hnld
+    binary: bin/hnld
     env:
       - CGO_ENABLED=1
       - CC=o64-clang
@@ -22,10 +24,10 @@ builds:
     flags:
       - -tags=cgo
     ldflags:
-      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
-  - id: "cbdcd-darwin-arm64"
-    main: ./cmd/cbdcd
-    binary: bin/cbdcd
+      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=hnld -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
+  - id: "hnld-darwin-arm64"
+    main: ./cmd/hnld
+    binary: bin/hnld
     env:
       - CGO_ENABLED=1
       - CC=oa64-clang
@@ -37,10 +39,10 @@ builds:
     flags:
       - -tags=cgo
     ldflags:
-      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
-  - id: "cbdcd-linux-amd64"
-    main: ./cmd/cbdcd
-    binary: bin/cbdcd
+      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=hnld -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
+  - id: "hnld-linux-amd64"
+    main: ./cmd/hnld
+    binary: bin/hnld
     env:
       - CGO_ENABLED=1
       - CC=gcc
@@ -52,10 +54,10 @@ builds:
     flags:
       - -tags=cgo
     ldflags:
-      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
-  - id: "cbdcd-linux-arm64"
-    main: ./cmd/cbdcd
-    binary: bin/cbdcd
+      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=hnld -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
+  - id: "hnld-linux-arm64"
+    main: ./cmd/hnld
+    binary: bin/hnld
     env:
       - CGO_ENABLED=1
       - CC=aarch64-linux-gnu-gcc
@@ -67,10 +69,10 @@ builds:
     flags:
       - -tags=cgo
     ldflags:
-      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
-  - id: "cbdcd-windows"
-    main: ./cmd/cbdcd
-    binary: bin/cbdcd
+      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=hnld -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
+  - id: "hnld-windows"
+    main: ./cmd/hnld
+    binary: bin/hnld
     env:
       - CGO_ENABLED=1
       - CC=x86_64-w64-mingw32-gcc
@@ -83,7 +85,7 @@ builds:
       - -tags=cgo
       - -buildmode=exe
     ldflags:
-      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=cbdcd -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
+      - -s -w -X github.com/cosmos/cosmos-sdk/version.Name=cbdc -X github.com/cosmos/cosmos-sdk/version.AppName=hnld -X github.com/cosmos/cosmos-sdk/version.Version={{.Version}} -X github.com/cosmos/cosmos-sdk/version.Commit={{.Commit}}
 
 archives:
   - name_template: '{{ .ProjectName }}_{{ .Version }}_{{- title .Os }}_{{ .Arch }}'
@@ -91,11 +93,11 @@ archives:
       - goos: windows
         format: zip
     builds:
-      - cbdcd-darwin-amd64
-      - cbdcd-darwin-arm64
-      - cbdcd-windows
-      - cbdcd-linux-amd64
-      - cbdcd-linux-arm64
+      - hnld-darwin-amd64
+      - hnld-darwin-arm64
+      - hnld-windows
+      - hnld-linux-amd64
+      - hnld-linux-arm64
 
 checksum:
   name_template: 'checksums.txt'

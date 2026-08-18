@@ -18,7 +18,7 @@ set -uo pipefail
 
 CBDC_RPC="${CBDC_RPC:-http://127.0.0.1:26657}"
 BESU_RPC="${BESU_RPC:-http://127.0.0.1:8845}"
-CBDCD="${CBDCD:-bin/cbdcd}"
+HNLD="${HNLD:-bin/hnld}"
 TRANSFER="${TRANSFER:?ICS20Transfer address required}"
 ROUTER="${ROUTER:?ICS26Router address required}"
 CBDC_CLIENT="${CBDC_CLIENT:-qbftclient-0}"
@@ -91,7 +91,7 @@ while read -r topic1 data; do
   esac
 
   supply=$(cast call "$token" "totalSupply()(uint256)" --rpc-url "$BESU_RPC" 2>/dev/null | awk '{print $1}')
-  escrow=$("$CBDCD" query ibc-transfer total-escrow "$base" --node "$CBDC_RPC" -o json 2>/dev/null \
+  escrow=$("$HNLD" query ibc-transfer total-escrow "$base" --node "$CBDC_RPC" -o json 2>/dev/null \
            | jq -r '.amount.amount // empty')
   supply="${supply:-unreadable}"
   escrow="${escrow:-unreadable}"
@@ -111,7 +111,7 @@ while read -r topic1 data; do
 done <<< "$logs"
 
 # ── Open commitments, both directions ────────────────────────────────────────
-cosmos_open=$("$CBDCD" query ibc channelv2 packet-commitments "$CBDC_CLIENT" \
+cosmos_open=$("$HNLD" query ibc channelv2 packet-commitments "$CBDC_CLIENT" \
                 --node "$CBDC_RPC" -o json 2>/dev/null | jq -r '.commitments | length // 0')
 cosmos_open="${cosmos_open:-0}"
 

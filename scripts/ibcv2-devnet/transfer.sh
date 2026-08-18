@@ -8,7 +8,7 @@ set -euo pipefail
 
 DEVNET="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${REPO:-$(cd "$DEVNET/../.." && pwd)}"
-CBDCD="$REPO/bin/cbdcd"
+HNLD="$REPO/bin/hnld"
 SIMD_IMAGE="${SIMD_IMAGE:-ghcr.io/cosmos/ibc-go-simd:main}"
 
 # shellcheck disable=SC1091
@@ -47,7 +47,7 @@ if [ "$SRC_HOME" = "simd" ]; then
 		--from alice --home /data --node "$SRC_RPC" --chain-id "$SRC_ID" \
 		--keyring-backend test --gas 800000 --fees 0stake -y -o json 2>/dev/null | tail -1 | jq -r .txhash)
 else
-	TX=$($CBDCD tx ibc-transfer transfer transfer "$CLIENT" "$RECEIVER" "$COIN" \
+	TX=$($HNLD tx ibc-transfer transfer transfer "$CLIENT" "$RECEIVER" "$COIN" \
 		--absolute-timeouts --packet-timeout-height 0-0 --packet-timeout-timestamp "$TIMEOUT" \
 		--from alice --home "$SRC_HOME" --chain-id "$SRC_ID" --node "$SRC_RPC" \
 		--keyring-backend test --gas 800000 --fees 0axrp -y -o json | jq -r .txhash)

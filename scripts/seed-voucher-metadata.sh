@@ -47,7 +47,7 @@
 # awkward ERC20 symbol(), which is the reason the two are separable at all.
 #
 # Example:
-#   seed-voucher-metadata.sh ~/.cbdcd/config/genesis.json \
+#   seed-voucher-metadata.sh ~/.hnld/config/genesis.json \
 #     qbftclient-0 0xfE0B7EE21e8298fC68b9Bf5f404e7df7B6671EC2 tCeBM_BRL "Test CeBM BRL" 18
 set -euo pipefail
 

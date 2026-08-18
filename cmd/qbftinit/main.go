@@ -14,7 +14,7 @@
 //	qbftinit --besu-rpc http://127.0.0.1:8645 --chain-id 1338 \
 //	         --contract 0x... --height 1234 --signer <bech32> --out create-client.json
 //
-// Then sign and broadcast with cbdcd, and note the client id the tx returns.
+// Then sign and broadcast with hnld, and note the client id the tx returns.
 package main
 
 import (

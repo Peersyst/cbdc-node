@@ -31,7 +31,7 @@ BESU_KEY="${BESU_KEY:?Besu private key required}"
 CBDC_HOME="${CBDC_HOME:?cbdc-node home required}"
 CBDC_FROM="${CBDC_FROM:-alice}"
 CBDC_GAS="${CBDC_GAS:-3000000}"
-CBDCD="${CBDCD:-bin/cbdcd}"
+HNLD="${HNLD:-bin/hnld}"
 STATE_DIR="${STATE_DIR:?state directory required}"
 INTERVAL="${INTERVAL:-5}"
 
@@ -81,12 +81,12 @@ def varint(n):
 print(base64.b64encode(b'\x0a'+varint(len(body))+body+b'\x12'+varint(0)).decode())
 PY
 )
-  "$CBDCD" tx decode "$raw" --output json 2>/dev/null \
+  "$HNLD" tx decode "$raw" --output json 2>/dev/null \
     | jq --arg g "$CBDC_GAS" '.auth_info.fee={amount:[],gas_limit:$g,payer:"",granter:""}' > "$tmp/tx.json" || { rm -rf "$tmp"; return 1; }
-  "$CBDCD" tx sign "$tmp/tx.json" --from "$CBDC_FROM" --keyring-backend test --home "$CBDC_HOME" \
+  "$HNLD" tx sign "$tmp/tx.json" --from "$CBDC_FROM" --keyring-backend test --home "$CBDC_HOME" \
     --chain-id "$CBDC_CHAIN" --node "$CBDC_RPC" --output-document "$tmp/signed.json" >/dev/null 2>&1 || { rm -rf "$tmp"; return 1; }
   local hash
-  hash=$("$CBDCD" tx broadcast "$tmp/signed.json" --home "$CBDC_HOME" --node "$CBDC_RPC" --output json 2>/dev/null \
+  hash=$("$HNLD" tx broadcast "$tmp/signed.json" --home "$CBDC_HOME" --node "$CBDC_RPC" --output json 2>/dev/null \
     | jq -r 'select(.code==0) | .txhash')
   rm -rf "$tmp"
   [ -z "$hash" ] && return 1

@@ -16,10 +16,10 @@
 //	          --contract 0x... --trusted-height 100 \
 //	          --packet-hex <hex> --signer <bech32> --out unsigned.json
 //
-// Then sign and broadcast with cbdcd:
+// Then sign and broadcast with hnld:
 //
-//	cbdcd tx sign unsigned.json --from alice ... --output-document signed.json
-//	cbdcd tx broadcast signed.json ...
+//	hnld tx sign unsigned.json --from alice ... --output-document signed.json
+//	hnld tx broadcast signed.json ...
 package main
 
 import (

@@ -31,6 +31,6 @@ RUN touch /test.lock
 FROM golang:1.23.8 AS release
 WORKDIR /
 COPY --from=integration /test.lock /test.lock
-COPY --from=build /app/bin/cbdcd /usr/bin/cbdcd
+COPY --from=build /app/bin/hnld /usr/bin/hnld
 ENTRYPOINT ["/bin/sh", "-ec"]
-CMD ["cbdcd"]
+CMD ["hnld"]

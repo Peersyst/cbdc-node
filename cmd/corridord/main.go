@@ -69,9 +69,9 @@ func main() {
 	flag.StringVar(&cfg.besuCli, "besu-client", "client-1", "client id on Besu")
 	flag.Uint64Var(&cfg.evmChain, "evm-chain-id", 5040000, "cbdc-node EVM chain id for tx encoding")
 	flag.StringVar(&cfg.signer, "signer", "", "bech32 signer on cbdc-node")
-	flag.StringVar(&cfg.cbdcHome, "cbdc-home", "", "cbdcd home directory")
+	flag.StringVar(&cfg.cbdcHome, "cbdc-home", "", "hnld home directory")
 	flag.StringVar(&cfg.cbdcChain, "cbdc-chain-id", "cbdc-honduras_5040000-1", "cosmos chain id")
-	flag.StringVar(&cfg.keyName, "key-name", "alice", "cbdcd keyring key that signs inbound txs")
+	flag.StringVar(&cfg.keyName, "key-name", "alice", "hnld keyring key that signs inbound txs")
 	flag.StringVar(&cfg.senderPK, "besu-key", "", "Besu private key that pays gas (holds no attestor power)")
 	flag.DurationVar(&cfg.interval, "interval", 3*time.Second, "poll interval")
 	flag.Parse()
@@ -406,7 +406,7 @@ func (d *driver) askAttestor(ctx context.Context, path string, body map[string]a
 }
 
 // run shells out. Used for the two operations this daemon deliberately does not
-// own: building the MPT proof (qbftrelay) and signing on cbdc-node (cbdcd).
+// own: building the MPT proof (qbftrelay) and signing on cbdc-node (hnld).
 func run(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	var out, errb bytes.Buffer

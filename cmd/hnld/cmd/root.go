@@ -10,6 +10,7 @@ import (
 	evmdebug "github.com/cosmos/evm/client/debug"
 	"github.com/cosmos/evm/config"
 	"github.com/cosmos/evm/crypto/hd"
+	appupgrades "github.com/peersyst/cbdc-node/app/upgrades"
 
 	evmserver "github.com/cosmos/evm/server"
 
@@ -143,9 +144,15 @@ func NewRootCmd() (*cobra.Command, sdktestutil.TestEncodingConfig) {
 			}
 			customAppTemplate, customAppConfig := InitAppConfig(app.BaseDenom, chainID)
 			customTMConfig := initTendermintConfig()
-			return sdkserver.InterceptConfigsPreRunHandler(
+			err = sdkserver.InterceptConfigsPreRunHandler(
 				cmd, customAppTemplate, customAppConfig, customTMConfig,
 			)
+			if err != nil {
+				return err
+			}
+			serverCtx := sdkserver.GetServerContextFromCmd(cmd)
+			appupgrades.RegisterCometConfig(serverCtx.Config)
+			return nil
 		},
 	}
 
@@ -446,7 +453,7 @@ func getChainIDFromOpts(appOpts servertypes.AppOptions) (chainID string, err err
 }
 
 func tempDir(defaultHome string) string {
-	dir, err := os.MkdirTemp("", ".cbdcd-tmp")
+	dir, err := os.MkdirTemp("", ".hnld-tmp")
 	if err != nil {
 		dir = defaultHome
 	}

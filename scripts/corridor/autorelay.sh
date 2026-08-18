@@ -20,7 +20,7 @@ RELAYER_GRPC="${RELAYER_GRPC:-127.0.0.1:9002}"
 CBDC_CHAIN="${CBDC_CHAIN:-cbdc-honduras_5040000-1}"
 BESU_CHAIN="${BESU_CHAIN:-1337}"
 ROUTER="${ROUTER:?ICS26Router address required}"
-CBDCD="${CBDCD:-bin/cbdcd}"
+HNLD="${HNLD:-bin/hnld}"
 STATE_DIR="${STATE_DIR:-$PWD/.corridor/autorelay}"
 INTERVAL="${INTERVAL:-5}"
 
@@ -49,7 +49,7 @@ while true; do
   mark=$(cat "$CBDC_MARK")
   tip=$(curl -s -m 5 "$CBDC_RPC/status" | jq -r '.result.sync_info.latest_block_height // empty')
   if [ -n "$tip" ] && [ "$tip" -gt "$mark" ]; then
-    rows=$("$CBDCD" query txs --query "send_packet.packet_sequence EXISTS AND tx.height>$mark" \
+    rows=$("$HNLD" query txs --query "send_packet.packet_sequence EXISTS AND tx.height>$mark" \
              --node "$CBDC_RPC" --output json 2>/dev/null \
            | jq -r '.txs[]? | select(.code == 0) | "\(.height) \(.txhash)"' 2>/dev/null)
     highest=$mark

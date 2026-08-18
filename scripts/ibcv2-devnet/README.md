@@ -18,7 +18,7 @@ Findings and the full verification matrix are in
 
 | What | How |
 |---|---|
-| `bin/cbdcd` | `make build` in the repo root |
+| `bin/hnld` | `make build` in the repo root |
 | relayer binary | `git clone https://github.com/cosmos/ibc-relayer && make build` — **source-available evaluation licence, non-production** |
 | `proof-api:local` image | build `programs/proof-api/Dockerfile` from `cosmos/solidity-ibc-eureka` |
 | `mkclient` | `cd mkclient && go build -o ../bin/mkclient .` |

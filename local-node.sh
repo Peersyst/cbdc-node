@@ -14,7 +14,7 @@ KEYRING="test"
 KEYALGO="eth_secp256k1"
 LOGLEVEL="info"
 # Set dedicated home directory for the evmosd instance
-HOMEDIR="${HOMEDIR:-$PWD/.cbdcd}"
+HOMEDIR="${HOMEDIR:-$PWD/.hnld}"
 # to trace evm
 #TRACE="--trace"
 TRACE=""
@@ -41,12 +41,12 @@ rm -rf $HOMEDIR
 
 make build
 
-bin/cbdcd --home "$HOMEDIR" config set client chain-id "$CHAINID" --chain-id "$CHAINID"
-bin/cbdcd --home "$HOMEDIR" config set client keyring-backend "$KEYRING"
+bin/hnld --home "$HOMEDIR" config set client chain-id "$CHAINID" --chain-id "$CHAINID"
+bin/hnld --home "$HOMEDIR" config set client keyring-backend "$KEYRING"
 
-echo "$MNEMONIC" | bin/cbdcd --home "$HOMEDIR" keys add "$KEY_NAME" --recover --keyring-backend "$KEYRING" --algo "$KEYALGO"
+echo "$MNEMONIC" | bin/hnld --home "$HOMEDIR" keys add "$KEY_NAME" --recover --keyring-backend "$KEYRING" --algo "$KEYALGO"
 
-bin/cbdcd --home "$HOMEDIR" init "$MONIKER" -o --chain-id "$CHAINID"
+bin/hnld --home "$HOMEDIR" init "$MONIKER" -o --chain-id "$CHAINID"
 
 jq '.consensus.params["block"]["max_gas"]="10500000"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 jq '.app_state["crisis"]["constant_fee"]["denom"]="axrp"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
@@ -80,16 +80,16 @@ jq '.app_state["slashing"]["params"]["slash_fraction_double_sign"]="0"' "$GENESI
 jq '.app_state["slashing"]["params"]["slash_fraction_downtime"]="0"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 
 # the cbdc mint/burn owner is required (empty owner fails InitChain); use the dev key
-CBDC_OWNER=$(bin/cbdcd --home "$HOMEDIR" keys show "$KEY_NAME" -a --keyring-backend "$KEYRING")
+CBDC_OWNER=$(bin/hnld --home "$HOMEDIR" keys show "$KEY_NAME" -a --keyring-backend "$KEYRING")
 jq '.app_state["cbdc"]["params"]["owner"]="'${CBDC_OWNER}'"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 
-bin/cbdcd --home "$HOMEDIR" genesis add-genesis-account "$(bin/cbdcd --home "$HOMEDIR" keys show "$KEY_NAME" -a --keyring-backend "$KEYRING")" 1000000apoa,1000000000000000000000000000axrp --keyring-backend "$KEYRING"
+bin/hnld --home "$HOMEDIR" genesis add-genesis-account "$(bin/hnld --home "$HOMEDIR" keys show "$KEY_NAME" -a --keyring-backend "$KEYRING")" 1000000apoa,1000000000000000000000000000axrp --keyring-backend "$KEYRING"
 
-bin/cbdcd --home "$HOMEDIR" genesis add-genesis-account "ethm1zrxl239wa6ad5xge3gs68rt98227xgnjq0xyw2" 1000000000000000000000000000axrp --keyring-backend "$KEYRING"
+bin/hnld --home "$HOMEDIR" genesis add-genesis-account "ethm1zrxl239wa6ad5xge3gs68rt98227xgnjq0xyw2" 1000000000000000000000000000axrp --keyring-backend "$KEYRING"
 
-bin/cbdcd --home "$HOMEDIR" genesis gentx alice 1000000apoa --fees ${BASEFEE}axrp --gas 1000000 --keyring-backend "$KEYRING" --chain-id "$CHAINID"
+bin/hnld --home "$HOMEDIR" genesis gentx alice 1000000apoa --fees ${BASEFEE}axrp --gas 1000000 --keyring-backend "$KEYRING" --chain-id "$CHAINID"
 
-bin/cbdcd --home "$HOMEDIR" genesis collect-gentxs
+bin/hnld --home "$HOMEDIR" genesis collect-gentxs
 
 # Optionally seed bank metadata for an inbound IBC voucher before the chain ever
 # starts. It has to happen here: ibc-go writes synthesised metadata on the first
@@ -102,7 +102,7 @@ if [ -n "${SEED_VOUCHER:-}" ]; then
 	eval "scripts/seed-voucher-metadata.sh \"$GENESIS\" $SEED_VOUCHER"
 fi
 
-bin/cbdcd --home "$HOMEDIR" genesis validate
+bin/hnld --home "$HOMEDIR" genesis validate
 
 if [[ $1 == "pending" ]]; then
 		if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -151,7 +151,7 @@ if [ -n "${SKIP_START:-}" ]; then
 	exit 0
 fi
 
-bin/cbdcd start \
+bin/hnld start \
 	--metrics "$TRACE" \
 	--log_level $LOGLEVEL \
 	--json-rpc.api eth,txpool,personal,net,debug,web3 \
