@@ -33,7 +33,11 @@ __ce_fail() { echo "corridor-env: $*" >&2; return 1; }
 # relayer-keys.scenb.json.bak-20260818 ended up unignored.
 CORRIDOR_SECRETS="${CORRIDOR_SECRETS:-$HOME/.config/cbdc-corridor}"
 
-CBDC_CHAIN="${CBDC_CHAIN:-cbdc-honduras_5040000-1}"   # chain identity
+# Chain identity. The default is DEC-47's id, which the RUNNING pilot rig was
+# genesised on. DEC-67 supersedes it with hnl_3402026-1 (EVM 3402026) for the
+# NEXT genesis, not for live state -- so set this only against a chain actually
+# genesised on that id. EVM_CHAIN_ID is derived from it below; do not set both.
+CBDC_CHAIN="${CBDC_CHAIN:-cbdc-honduras_5040000-1}"
 CBDC_RPC="${CBDC_RPC:-http://127.0.0.1:26657}"
 BESU_RPC="${BESU_RPC:-http://127.0.0.1:8845}"
 RELAYER_KEY_NAME="${RELAYER_KEY_NAME:-relayer-scenb}"
