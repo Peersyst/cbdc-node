@@ -664,18 +664,14 @@ func New(
 	var transferStackV2 ibcapi.IBCModule
 	transferStackV2 = transferv2.NewIBCModule(app.TransferKeeper)
 	transferStackV2 = ratelimitv2.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
-	// ratelimitv2 silently passes v2 sends that have no client-keyed quota. The
-	// guard wraps it to make that gap loud (event + error log) without blocking
-	// the packet, so a v2 upgrade that forgets client-keyed quotas cannot leave
-	// outflows unlimited unnoticed.
+	// ratelimitv2 passes v2 sends with no client-keyed quota silently; the guard
+	// emits an event and logs them, without blocking the packet.
 	transferStackV2 = ratelimitv2guard.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
 	transferStackV2 = erc20v2.NewIBCMiddleware(transferStackV2, app.Erc20Keeper)
 
-	// The governance emergency stop for a corridor, outermost so a paused client is
-	// refused before any inner middleware escrows, mints or converts. x/cbdc's
-	// issuance_paused does not reach IBC — it is checked only in that module's own
-	// mint and burn path — so without this there is no gov-held lever that stops a
-	// corridor without also stopping domestic transfers.
+	// Gov emergency stop per corridor, outermost so a paused client is refused
+	// before anything escrows, mints or converts. x/cbdc's issuance_paused does not
+	// reach IBC, and would stop domestic transfers too.
 	transferStackV2 = corridorpause.NewIBCMiddleware(app.CbdcKeeper, transferStackV2)
 
 	// Create static IBC v2 router, add transfer route, then set it (SetRouterV2 does not seal)
@@ -689,9 +685,8 @@ func New(
 	tmLightClientModule := ibctm.NewLightClientModule(appCodec, storeProvider)
 	clientKeeper.AddRoute(ibctm.ModuleName, &tmLightClientModule)
 
-	// Light client of a Besu/QBFT counterparty. AddRoute takes any
-	// exported.LightClientModule, so this needs no ibc-go change; AllowedClients is
-	// left at its wildcard default, so no param update is required either.
+	// Besu/QBFT counterparty light client. Needs no ibc-go change (AddRoute takes
+	// any exported.LightClientModule) and no param update (AllowedClients wildcard).
 	qbftLightClientModule := qbftclient.NewLightClientModule(appCodec, storeProvider)
 	clientKeeper.AddRoute(qbfttypes.ClientType, &qbftLightClientModule)
 
@@ -766,10 +761,9 @@ func New(
 	app.BasicModuleManager.RegisterLegacyAminoCodec(cdc)
 	app.BasicModuleManager.RegisterInterfaces(interfaceRegistry)
 
-	// The QBFT light client has no AppModule of its own — it owns no state outside
-	// the client store and no genesis — so its client state, consensus state and
-	// client messages are registered directly. Without this the codec cannot
-	// unmarshal them into their ibc-go interface types.
+	// The QBFT light client has no AppModule (no genesis, no state outside the
+	// client store), so its proto types are registered here; without this the codec
+	// cannot unmarshal them into ibc-go's interface types.
 	qbftclient.RegisterInterfaces(interfaceRegistry)
 
 	// NOTE: upgrade module is required to be prioritized
