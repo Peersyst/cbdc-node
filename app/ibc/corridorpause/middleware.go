@@ -27,10 +27,20 @@ import (
 	"github.com/cosmos/ibc-go/v10/modules/core/api"
 )
 
-// Events emitted when a corridor pause takes effect. They exist so a pause is
-// visible in the block stream rather than only as a failed transaction.
+// EventTypeRecvPaused is emitted when an inbound packet is rejected on a paused
+// corridor. ibc-go runs OnRecvPacket in a cached context and, on failure,
+// discards the cache but re-emits its events through ConvertToErrorEvents,
+// which prefixes both the type and every attribute key. What lands on chain is
+// therefore type "ibccallbackerror-ibc_corridor_recv_paused" with attributes
+// "ibccallbackerror-client_id" and "ibccallbackerror-sequence" -- alarms must
+// subscribe to the prefixed names; the middleware cannot avoid the prefix.
+//
+// The send side deliberately emits nothing: OnSendPacket refuses by returning
+// an error, which fails the whole transaction, and baseapp keeps only ante
+// events for a failed tx -- anything emitted by the message itself is dropped.
+// x/cbdc emits cbdc_corridor_pause at the governance action instead, which is
+// the reliable signal for both directions.
 const (
-	EventTypeSendPaused  = "ibc_corridor_send_paused"
 	EventTypeRecvPaused  = "ibc_corridor_recv_paused"
 	AttributeKeyClientID = "client_id"
 	AttributeKeySequence = "sequence"
@@ -68,11 +78,6 @@ func (im IBCMiddleware) OnSendPacket(
 	signer sdk.AccAddress,
 ) error {
 	if im.params.IsIBCClientPaused(ctx, sourceClient) {
-		ctx.EventManager().EmitEvent(sdk.NewEvent(
-			EventTypeSendPaused,
-			sdk.NewAttribute(AttributeKeyClientID, sourceClient),
-			sdk.NewAttribute(AttributeKeySequence, fmt.Sprint(sequence)),
-		))
 		return fmt.Errorf("ibc corridor %s is paused by governance", sourceClient)
 	}
 	return im.app.OnSendPacket(ctx, sourceClient, destinationClient, sequence, payload, signer)

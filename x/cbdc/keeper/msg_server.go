@@ -2,6 +2,8 @@ package keeper
 
 import (
 	"context"
+	"slices"
+	"strconv"
 
 	"cosmossdk.io/errors"
 
@@ -69,9 +71,34 @@ func (k msgServer) UpdateParams(goCtx context.Context, msg *types.MsgUpdateParam
 	}
 
 	ctx := sdk.UnwrapSDKContext(goCtx)
+	before := k.GetParams(ctx).PausedIbcClients
 	k.SetParams(ctx, msg.Params)
 
+	// One event per corridor whose pause state changed, so operators can alarm
+	// on both pause and unpause without diffing params themselves.
+	for _, c := range msg.Params.PausedIbcClients {
+		if !slices.Contains(before, c) {
+			emitCorridorPause(ctx, c, true)
+		}
+	}
+	for _, c := range before {
+		if !slices.Contains(msg.Params.PausedIbcClients, c) {
+			emitCorridorPause(ctx, c, false)
+		}
+	}
+
 	return &types.MsgUpdateParamsResponse{}, nil
+}
+
+// emitCorridorPause announces that one corridor was paused or unpaused. See
+// types.EventTypeCorridorPause for why the signal lives here and not at the
+// enforcement point.
+func emitCorridorPause(ctx sdk.Context, clientID string, paused bool) {
+	ctx.EventManager().EmitEvent(sdk.NewEvent(
+		types.EventTypeCorridorPause,
+		sdk.NewAttribute(types.AttributeClientID, clientID),
+		sdk.NewAttribute(types.AttributePaused, strconv.FormatBool(paused)),
+	))
 }
 
 // SetDenomMetadata overwrites bank denom metadata. It exists because ibc-go

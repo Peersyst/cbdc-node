@@ -61,9 +61,11 @@ func TestSendIsRefusedOnAPausedCorridor(t *testing.T) {
 		t.Error("the packet must not reach the transfer stack — nothing may be escrowed")
 	}
 
-	// The pause has to be visible in the block stream, not only as a failed tx.
-	if len(ctx.EventManager().Events()) == 0 {
-		t.Error("a refused send must emit an event")
+	// Deliberately no event: baseapp discards everything a failed message
+	// emitted (only ante events survive), so a send-side emission could never
+	// be observed on chain. x/cbdc's cbdc_corridor_pause is the real signal.
+	if got := ctx.EventManager().Events(); len(got) != 0 {
+		t.Errorf("a refused send must emit nothing -- %d event(s) would be silently dropped on chain", len(got))
 	}
 }
 
@@ -96,8 +98,26 @@ func TestRecvIsRejectedWithAFailureAck(t *testing.T) {
 	if app.recvd {
 		t.Error("the packet must not reach the transfer stack — no voucher may be minted")
 	}
-	if len(ctx.EventManager().Events()) == 0 {
-		t.Error("a refused receive must emit an event")
+	// The event is the operator's per-packet pause signal. ibc-go re-emits it
+	// with every name prefixed "ibccallbackerror-" because the recv failed;
+	// what we assert here are the unprefixed originals.
+	events := ctx.EventManager().Events()
+	if len(events) != 1 {
+		t.Fatalf("expected exactly one event, got %d", len(events))
+	}
+	ev := events[0]
+	if ev.Type != corridorpause.EventTypeRecvPaused {
+		t.Errorf("event type = %q, want %q", ev.Type, corridorpause.EventTypeRecvPaused)
+	}
+	attrs := map[string]string{}
+	for _, a := range ev.Attributes {
+		attrs[a.Key] = a.Value
+	}
+	if attrs[corridorpause.AttributeKeyClientID] != paused {
+		t.Errorf("client_id = %q, want %q", attrs[corridorpause.AttributeKeyClientID], paused)
+	}
+	if attrs[corridorpause.AttributeKeySequence] != "1" {
+		t.Errorf("sequence = %q, want \"1\"", attrs[corridorpause.AttributeKeySequence])
 	}
 }
 
