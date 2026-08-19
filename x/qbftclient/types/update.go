@@ -62,7 +62,7 @@ func VerifyHeader(
 	}
 
 	// Besu header timestamps are seconds since the epoch.
-	headerTime := time.Unix(int64(h.Time), 0).UTC()
+	headerTime := timeFromSeconds(h.Time)
 	if !headerTime.After(trusted.Timestamp) {
 		return fmt.Errorf("%w: header %s is not after trusted %s",
 			ErrTimeRegression, headerTime, trusted.Timestamp)
@@ -94,7 +94,7 @@ func NextTrustedState(h *ethtypes.Header) (TrustedState, error) {
 	}
 	return TrustedState{
 		Height:     h.Number.Uint64(),
-		Timestamp:  time.Unix(int64(h.Time), 0).UTC(),
+		Timestamp:  timeFromSeconds(h.Time),
 		Validators: validators,
 	}, nil
 }

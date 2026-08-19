@@ -2,6 +2,7 @@ package types_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -30,6 +31,12 @@ func TestClientStateValidate(t *testing.T) {
 		"zero trusting period": func(cs *types.ClientState) { cs.TrustingPeriod = 0 },
 		"short address":        func(cs *types.ClientState) { cs.IbcContractAddress = []byte{0x01} },
 		"frozen above latest":  func(cs *types.ClientState) { cs.FrozenHeight = cs.LatestHeight + 1 },
+		"trusting period overflows a duration": func(cs *types.ClientState) {
+			cs.TrustingPeriod = math.MaxUint64
+		},
+		"clock drift overflows a duration": func(cs *types.ClientState) {
+			cs.MaxClockDrift = math.MaxUint64
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cs := validClientState()
@@ -59,6 +66,40 @@ func TestClientStateDurations(t *testing.T) {
 	}
 	if got := cs.MaxClockDriftDuration(); got != 10*time.Second {
 		t.Errorf("clock drift = %s, want 10s", got)
+	}
+}
+
+// Validate rejects an out-of-range period, but the getters have no error return,
+// so they must also fail CLOSED on state that reached them anyway. Zero is the
+// safe direction: a client that trusts nothing is recoverable, one that trusts
+// forever is not. A wrapped conversion would produce a large NEGATIVE duration,
+// which is what this guards.
+func TestClientStateDurations_FailClosedOnOverflow(t *testing.T) {
+	cs := validClientState()
+	cs.TrustingPeriod = math.MaxUint64
+	cs.MaxClockDrift = math.MaxUint64
+
+	if got := cs.TrustingPeriodDuration(); got != 0 {
+		t.Errorf("overflowing trusting period = %s, want 0", got)
+	}
+	if got := cs.MaxClockDriftDuration(); got != 0 {
+		t.Errorf("overflowing clock drift = %s, want 0", got)
+	}
+}
+
+// Same property for the consensus timestamp: saturate into the far future, never
+// wrap to a pre-epoch date. MaxUint64 nanoseconds wraps to -1, i.e. 1969, which
+// reads as comfortably older than the trusted state and passes every freshness
+// check.
+func TestTrustedTimestamp_SaturatesRatherThanWraps(t *testing.T) {
+	cs := &types.ConsensusState{
+		Timestamp:  math.MaxUint64,
+		StateRoot:  common.Hash{}.Bytes(),
+		Validators: [][]byte{common.Address{}.Bytes()},
+	}
+	got := cs.Trusted(1).Timestamp
+	if got.Year() < 2262 {
+		t.Errorf("overflowing timestamp wrapped to %s, want a far-future saturation", got)
 	}
 }
 
@@ -147,6 +188,9 @@ func TestConsensusStateValidate_Rejects(t *testing.T) {
 		"short state root": func(cs *types.ConsensusState) { cs.StateRoot = []byte{0x01} },
 		"no validators":    func(cs *types.ConsensusState) { cs.Validators = nil },
 		"short validator":  func(cs *types.ConsensusState) { cs.Validators = [][]byte{{0x01}} },
+		"timestamp overflows int64 nanos": func(cs *types.ConsensusState) {
+			cs.Timestamp = math.MaxUint64
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cs := base()
