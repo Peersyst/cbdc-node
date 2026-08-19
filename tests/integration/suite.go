@@ -27,7 +27,7 @@ func (s *TestSuite) Network() *Network {
 
 func (s *TestSuite) SetupSuite() {
 	s.network.SetupSdkConfig()
-	s.Require().Equal(sdk.GetConfig().GetBech32AccountAddrPrefix(), "ethm")
+	s.Require().Equal(sdk.GetConfig().GetBech32AccountAddrPrefix(), app.AccountAddressPrefix)
 }
 
 func (s *TestSuite) SetupTest() {

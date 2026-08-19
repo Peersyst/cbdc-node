@@ -12,6 +12,7 @@ import (
 	erc20keeper "github.com/cosmos/evm/x/erc20/keeper"
 	feemarketkeeper "github.com/cosmos/evm/x/feemarket/keeper"
 	evmkeeper "github.com/cosmos/evm/x/vm/keeper"
+	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 	poakeeper "github.com/peersyst/cbdc-node/x/poa/keeper"
 )
 
@@ -57,4 +58,8 @@ func (n *IntegrationNetwork) FeeMarketKeeper() feemarketkeeper.Keeper {
 
 func (n *IntegrationNetwork) PoaKeeper() poakeeper.Keeper {
 	return n.app.PoaKeeper
+}
+
+func (n *IntegrationNetwork) IBCKeeper() *ibckeeper.Keeper {
+	return n.app.IBCKeeper
 }

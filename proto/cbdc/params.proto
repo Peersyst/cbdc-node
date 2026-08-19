@@ -15,5 +15,26 @@ message Params {
   // authority can toggle it (via MsgUpdateParams), so mint/burn can be halted
   // even if the owner key is compromised. It does not affect params updates or
   // queries.
+  //
+  // NOTE: it does NOT stop IBC. issuance_paused is checked only in the module's
+  // own mint/burn path, so tokens continue to flow across a corridor while it is
+  // engaged. paused_ibc_clients below is the switch for that.
   bool issuance_paused = 2;
+
+  // paused_ibc_clients halts IBC transfers on the listed client ids, in both
+  // directions: outbound transfers are refused, and inbound ones are rejected
+  // with an error acknowledgement so the counterparty refunds its sender rather
+  // than stranding the packet.
+  //
+  // It is per-client because one chain may run many corridors. Pausing all of
+  // them because one counterparty is in trouble is an outage, not an incident
+  // response.
+  //
+  // Like issuance_paused this is gov-controlled via MsgUpdateParams, which is the
+  // point: the alternatives available before it existed — emptying
+  // allowed_relayers, or a blanket send_enabled change — sat with the client
+  // creator or hit domestic transfers too.
+  //
+  // An empty list, the default, pauses nothing.
+  repeated string paused_ibc_clients = 3;
 }

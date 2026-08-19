@@ -62,6 +62,17 @@ func WithAmountOfValidators(amount int) ConfigOption {
 	}
 }
 
+// WithChainID sets the cosmos chain id and its matching EIP-155 chain id for the
+// network. The cosmos chain id must be in EVM format (name_EVMID-EPOCH) since the
+// EVM chain id is derived from it. Needed to stand up more than one chain in a
+// single test, e.g. for IBC.
+func WithChainID(chainID string, eip155ChainID *big.Int) ConfigOption {
+	return func(cfg *Config) {
+		cfg.ChainID = chainID
+		cfg.EIP155ChainID = eip155ChainID
+	}
+}
+
 // WithPreFundedAccounts sets the pre-funded accounts for the network.
 func WithPreFundedAccounts(accounts ...sdktypes.AccAddress) ConfigOption {
 	return func(cfg *Config) {

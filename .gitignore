@@ -8,7 +8,46 @@ release/
 
 
 .hnld/
+.hnld-*/
+.hnld.bak-*/
+# Node homes from before the cbdcd -> hnld rename; still on disk locally.
+.cbdcd/
+.cbdcd-*/
+.cbdcd.bak-*/
 *.out
 *.html
 
 bin/
+# The same binaries when a build runs without -o bin/ and drops them in the repo
+# root instead -- `go build ./...` at the root does this for every main package.
+# Anchored so only the build output is caught, not the cmd/ package directories
+# that share these names. Listed as they occur rather than pre-emptively.
+/corridord
+/qbftattestor
+/qbftproofapi
+.claude/
+
+# Per-run corridor state: attestor logs, seen-set, relay height cursors. Written
+# under $PWD by scripts/corridor/{up-corridor,autorelay}.sh (STATE_ROOT), so it
+# lands in the repo root whenever the corridor is driven from here.
+.corridor/
+
+# relayer signing keys — never commit
+# Filled-in relayer signing keys, one file per corridor leg. Glob rather than a
+# single name: a second leg means a second keys file, and a private key that is
+# only ignored if someone remembers to extend this list is not ignored.
+scripts/corridor/relayer-keys*.json*
+!scripts/corridor/relayer-keys.example.json
+
+# attestor signing keys — never commit, and never lose either. The attestor set is
+# fixed in AttestationLightClient's constructor with no setter, so a key that only
+# ever existed in a shell scrollback costs a light-client redeploy to replace.
+scripts/corridor/attestor-key*.json*
+# The same key in the Web3 keystore form cosmos/ibc-attestor reads, plus the
+# password that opens it. Both are as sensitive as the hex above: together they
+# ARE the hex, and separately neither is useful.
+scripts/corridor/attestor-keystore*
+
+
+# Working docs — kept locally, deliberately untracked
+docs/*.md

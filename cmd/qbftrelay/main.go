@@ -1,0 +1,204 @@
+// Command qbftrelay builds the transaction that delivers a packet from a
+// Besu/QBFT chain to cbdc-node.
+//
+// It does three things in one shot: read the counterparty chain, assemble the
+// client updates needed to reach the height the packet was committed at, and prove
+// the commitment out of the IBC contract's storage. The result is an *unsigned*
+// transaction, signed and broadcast by the chain's own tooling.
+//
+// That split is deliberate (DEC-7). This tool constructs proofs; it does not sign,
+// hold keys, watch events, retry, or keep state. Whoever operates the corridor runs
+// it — this is the capability, not the service.
+//
+// Usage:
+//
+//	qbftrelay --besu-rpc http://127.0.0.1:8645 --client-id qbft-0 \
+//	          --contract 0x... --trusted-height 100 \
+//	          --packet-hex <hex> --signer <bech32> --out unsigned.json
+//
+// Then sign and broadcast with hnld:
+//
+//	hnld tx sign unsigned.json --from alice ... --output-document signed.json
+//	hnld tx broadcast signed.json ...
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/ethereum/go-ethereum/common"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	channeltypesv2 "github.com/cosmos/ibc-go/v10/modules/core/04-channel/v2/types"
+
+	clienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
+
+	"github.com/peersyst/cbdc-node/app"
+	"github.com/peersyst/cbdc-node/x/qbftclient"
+	"github.com/peersyst/cbdc-node/x/qbftclient/prover/besu"
+	"github.com/peersyst/cbdc-node/x/qbftclient/prover/relaytx"
+)
+
+func main() {
+	var (
+		besuRPC     = flag.String("besu-rpc", "http://127.0.0.1:8645", "counterparty Besu JSON-RPC endpoint")
+		clientID    = flag.String("client-id", "", "QBFT client id on cbdc-node to update")
+		contract    = flag.String("contract", "", "IBC contract address on the counterparty")
+		trustedAt   = flag.Uint64("trusted-height", 0, "height the QBFT client has already verified")
+		targetAt    = flag.Uint64("target-height", 0, "height to prove the packet at; 0 means the packet's own height is unknown, so this is required")
+		packetHex   = flag.String("packet-hex", "", "encoded packet from the counterparty's send event")
+		timeoutMode = flag.Bool("as-timeout", false, "build a MsgTimeout instead of a MsgRecvPacket. NB: not named -timeout, which the testing package already registers as a duration in any binary that links it: proves the packet receipt is ABSENT on the counterparty, which refunds the escrow on this chain")
+		ackMode     = flag.Bool("as-ack", false, "build a MsgAcknowledgement instead of a MsgRecvPacket: proves the counterparty wrote an ack for a packet THIS chain sent, which clears the commitment here (and refunds on an error ack)")
+		ackHex      = flag.String("ack-hex", "", "raw application acknowledgement bytes (hex), i.e. one element of the counterparty WriteAcknowledgement event's acknowledgements array -- NOT the protobuf Acknowledgement wrapper; required with -as-ack")
+		signer      = flag.String("signer", "", "bech32 address that will sign on cbdc-node")
+		evmChain    = flag.Uint64("evm-chain-id", 1449999, "cbdc-node EVM chain id, for the tx encoding config")
+		gasLimit    = flag.Uint64("gas", 2_000_000, "gas limit for the generated tx")
+		out         = flag.String("out", "unsigned.json", "file to write the unsigned tx to")
+	)
+	flag.Parse()
+
+	if *clientID == "" || *contract == "" || *packetHex == "" || *signer == "" || *trustedAt == 0 || *targetAt == 0 {
+		fmt.Fprintln(os.Stderr, "client-id, contract, trusted-height, target-height, packet-hex and signer are all required")
+		flag.Usage()
+		os.Exit(2)
+	}
+	if *timeoutMode && *ackMode {
+		fmt.Fprintln(os.Stderr, "-as-timeout and -as-ack are mutually exclusive: a packet is either refunded or acknowledged, never both")
+		os.Exit(2)
+	}
+	if *ackMode && *ackHex == "" {
+		fmt.Fprintln(os.Stderr, "-as-ack requires -ack-hex (the raw app acknowledgement from the counterparty's WriteAcknowledgement event)")
+		os.Exit(2)
+	}
+
+	cfg := config{
+		besuRPC:  *besuRPC,
+		clientID: *clientID,
+		contract: common.HexToAddress(*contract),
+		trusted:  *trustedAt,
+		target:   *targetAt,
+		signer:   *signer,
+		evmChain: *evmChain,
+		gasLimit: *gasLimit,
+		out:      *out,
+		timeout:  *timeoutMode,
+		ack:      *ackMode,
+		ackHex:   *ackHex,
+	}
+
+	if err := run(context.Background(), cfg, *packetHex); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+type config struct {
+	besuRPC  string
+	clientID string
+	contract common.Address
+	trusted  uint64
+	target   uint64
+	signer   string
+	evmChain uint64
+	gasLimit uint64
+	out      string
+	timeout  bool
+	ack      bool
+	ackHex   string
+}
+
+func run(ctx context.Context, cfg config, packetHex string) error {
+	encCfg := app.MakeEncodingConfig(cfg.evmChain)
+	// MakeEncodingConfig wires the EVM interfaces only, so the IBC v2 messages and
+	// the QBFT client types both have to be registered before the tx can be packed.
+	channeltypesv2.RegisterInterfaces(encCfg.InterfaceRegistry)
+	clienttypes.RegisterInterfaces(encCfg.InterfaceRegistry)
+	qbftclient.RegisterInterfaces(encCfg.InterfaceRegistry)
+
+	packetBz, err := hex.DecodeString(packetHex)
+	if err != nil {
+		return fmt.Errorf("decode packet hex: %w", err)
+	}
+	var packet channeltypesv2.Packet
+	if err := packet.Unmarshal(packetBz); err != nil {
+		return fmt.Errorf("unmarshal packet: %w", err)
+	}
+
+	chain, err := besu.Dial(ctx, cfg.besuRPC)
+	if err != nil {
+		return err
+	}
+	defer chain.Close()
+
+	// Shared with cmd/qbftproofapi via relaytx, so the CLI and the service
+	// cannot drift apart on how a client update is assembled.
+	updates, err := relaytx.UpdateMsgs(ctx, chain, cfg.contract, cfg.clientID, cfg.trusted, cfg.target, cfg.signer)
+	if err != nil {
+		return err
+	}
+
+	// Three message kinds, three proofs — receive (commitment PRESENT), timeout
+	// (receipt ABSENT), ack (acknowledgement PRESENT) — all built via relaytx so
+	// this CLI and cmd/qbftproofapi cannot drift apart on the proof keying
+	// either; the details of which store each proof reads live there.
+	var final sdk.Msg
+	switch {
+	case cfg.timeout:
+		touts, err := relaytx.TimeoutMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, cfg.target, cfg.signer)
+		if err != nil {
+			return err
+		}
+		final = touts[0]
+	case cfg.ack:
+		ackBz, decErr := hex.DecodeString(cfg.ackHex)
+		if decErr != nil {
+			return fmt.Errorf("decode ack hex: %w", decErr)
+		}
+		acks, err := relaytx.AckMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, [][]byte{ackBz}, cfg.target, cfg.signer)
+		if err != nil {
+			return err
+		}
+		final = acks[0]
+	default:
+		recvs, err := relaytx.RecvMsgs(ctx, chain, cfg.contract, encCfg.Codec,
+			[]channeltypesv2.Packet{packet}, cfg.target, cfg.signer)
+		if err != nil {
+			return err
+		}
+		final = recvs[0]
+	}
+	recv := final
+
+	// The updates must precede the receive in the same transaction: the proof is
+	// verified against the consensus state the last update writes.
+	all := append(append([]sdk.Msg{}, updates...), recv)
+
+	txBuilder := encCfg.TxConfig.NewTxBuilder()
+	if err := txBuilder.SetMsgs(all...); err != nil {
+		return fmt.Errorf("set msgs: %w", err)
+	}
+	txBuilder.SetGasLimit(cfg.gasLimit)
+
+	bz, err := encCfg.TxConfig.TxJSONEncoder()(txBuilder.GetTx())
+	if err != nil {
+		return fmt.Errorf("encode tx: %w", err)
+	}
+	if err := os.WriteFile(cfg.out, bz, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", cfg.out, err)
+	}
+
+	fmt.Printf("packet       %s -> %s seq %d\n", packet.SourceClient, packet.DestinationClient, packet.Sequence)
+	fmt.Printf("client       %s, %d -> %d\n", cfg.clientID, cfg.trusted, cfg.target)
+	if len(updates) > 1 {
+		fmt.Printf("updates      %d headers (the validator set changed in this range)\n", len(updates))
+	} else {
+		fmt.Printf("updates      1 header\n")
+	}
+	fmt.Printf("wrote unsigned tx to %s\n", cfg.out)
+	return nil
+}

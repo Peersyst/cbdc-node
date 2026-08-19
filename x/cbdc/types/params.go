@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"slices"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	paramtypes "github.com/cosmos/cosmos-sdk/x/params/types"
@@ -15,6 +16,8 @@ var (
 	KeyOwner = []byte("Owner")
 	// KeyIssuancePaused is the param store key for the issuance pause switch.
 	KeyIssuancePaused = []byte("IssuancePaused")
+	// KeyPausedIBCClients is the param store key for the per-corridor IBC pause.
+	KeyPausedIBCClients = []byte("PausedIbcClients")
 )
 
 // ParamKeyTable the param key table for launch module
@@ -22,9 +25,10 @@ func ParamKeyTable() paramtypes.KeyTable {
 	return paramtypes.NewKeyTable().RegisterParamSet(&Params{})
 }
 
-// NewParams creates a new Params instance
-func NewParams(owner string, issuancePaused bool) Params {
-	return Params{Owner: owner, IssuancePaused: issuancePaused}
+// NewParams creates a new Params instance. pausedIBCClients may be nil, which
+// pauses no corridor.
+func NewParams(owner string, issuancePaused bool, pausedIBCClients ...string) Params {
+	return Params{Owner: owner, IssuancePaused: issuancePaused, PausedIbcClients: pausedIBCClients}
 }
 
 // DefaultParams returns a default set of parameters. The owner is intentionally
@@ -39,6 +43,7 @@ func (p *Params) ParamSetPairs() paramtypes.ParamSetPairs {
 	return paramtypes.ParamSetPairs{
 		paramtypes.NewParamSetPair(KeyOwner, &p.Owner, validateOwner),
 		paramtypes.NewParamSetPair(KeyIssuancePaused, &p.IssuancePaused, validateIssuancePaused),
+		paramtypes.NewParamSetPair(KeyPausedIBCClients, &p.PausedIbcClients, validatePausedIBCClients),
 	}
 }
 
@@ -47,7 +52,15 @@ func (p *Params) Validate() error {
 	if err := validateOwner(p.Owner); err != nil {
 		return err
 	}
-	return validateIssuancePaused(p.IssuancePaused)
+	if err := validateIssuancePaused(p.IssuancePaused); err != nil {
+		return err
+	}
+	return validatePausedIBCClients(p.PausedIbcClients)
+}
+
+// IsIBCClientPaused reports whether transfers on clientID are halted.
+func (p Params) IsIBCClientPaused(clientID string) bool {
+	return slices.Contains(p.PausedIbcClients, clientID)
 }
 
 // validateOwner requires a non-empty, well-formed bech32 address. The owner is
@@ -71,6 +84,27 @@ func validateOwner(i interface{}) error {
 func validateIssuancePaused(i interface{}) error {
 	if _, ok := i.(bool); !ok {
 		return fmt.Errorf("invalid parameter type: %T", i)
+	}
+	return nil
+}
+
+// validatePausedIBCClients rejects empty and duplicate entries. Neither is
+// meaningful, and both would make a governance proposal read as doing something
+// it does not do.
+func validatePausedIBCClients(i interface{}) error {
+	clients, ok := i.([]string)
+	if !ok {
+		return fmt.Errorf("invalid parameter type: %T", i)
+	}
+	seen := make(map[string]struct{}, len(clients))
+	for idx, c := range clients {
+		if c == "" {
+			return fmt.Errorf("paused_ibc_clients[%d] must not be empty", idx)
+		}
+		if _, dup := seen[c]; dup {
+			return fmt.Errorf("paused_ibc_clients contains %q twice", c)
+		}
+		seen[c] = struct{}{}
 	}
 	return nil
 }

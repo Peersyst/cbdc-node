@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package ibc_attestor;
+
+import "ibc_attestor/attestation.proto";
+
+option go_package = "github.com/peersyst/cbdc-node/x/qbftclient/attestor/attestorpb";
+
+// Vendored from cosmos/ibc-attestor proto/ibc_attestor/ibc_attestor.proto.
+// Only go_package differs. This is the attestor's OWN service -- distinct from
+// aggregator.AggregatorService, which is the thin interface an aggregator
+// exposes to a relayer and which cannot express non-membership. Talking to the
+// sidecar directly means timeouts go through commitment_type rather than a
+// side-channel.
+
+// Service definition for retrieving attestations.
+service AttestationService {
+  // Retrieves an attestation for a state at a given height.
+  rpc StateAttestation(StateAttestationRequest) returns (StateAttestationResponse);
+
+  // Retrieves an attestation for a set of packets.
+  rpc PacketAttestation(PacketAttestationRequest) returns (PacketAttestationResponse);
+
+  // Returns the latest height of the attested chain.
+  rpc LatestHeight(LatestHeightRequest) returns (LatestHeightResponse);
+}
+
+// Request message for getting an attestation for a state at a given height.
+message StateAttestationRequest {
+  // The height to attest to
+  uint64 height = 1;
+}
+
+// Response message for getting an attestation for a state at a given height.
+message StateAttestationResponse {
+  // The attestation
+  Attestation attestation = 1;
+}
+
+// Commitment type for packet attestation
+enum CommitmentType {
+  // Packet commitment (for SendPacket events)
+  COMMITMENT_TYPE_PACKET = 0;
+  // Acknowledgment commitment (for WriteAcknowledgement events)
+  COMMITMENT_TYPE_ACK = 1;
+  // Receipt commitment (for Timeout events - non-membership proof)
+  COMMITMENT_TYPE_RECEIPT = 2;
+}
+
+// Request message for getting an attestation for a set of packets.
+message PacketAttestationRequest {
+  // The packets to attest to
+  repeated bytes packets = 1;
+  // The height to attest to the packets at
+  uint64 height = 2;
+  // The type of commitment to attest (packet or acknowledgment)
+  // Defaults to COMMITMENT_TYPE_PACKET if not specified (for backward compatibility)
+  CommitmentType commitment_type = 3;
+}
+
+// Response message for getting an attestation for a set of packets.
+message PacketAttestationResponse {
+  // The attestation
+  Attestation attestation = 1;
+}
+
+// Request message for getting the latest height.
+message LatestHeightRequest {}
+
+// Response message for getting the latest height.
+message LatestHeightResponse {
+  // The latest height of the attested chain
+  uint64 height = 1;
+}

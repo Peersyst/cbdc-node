@@ -72,6 +72,12 @@ func CustomizeGenesis(cbdcApp *app.App, customGen CustomGenesisState, genesisSta
 }
 
 func SetupSdkConfig() {
+	// The SDK config is global and sealed on first use, so this must be a no-op
+	// when another test in the same binary has already configured it.
+	if sdktypes.GetConfig().GetBech32AccountAddrPrefix() == app.AccountAddressPrefix {
+		return
+	}
+
 	accountPubKeyPrefix := app.AccountAddressPrefix + "pub"
 	validatorAddressPrefix := app.AccountAddressPrefix + "valoper"
 	validatorPubKeyPrefix := app.AccountAddressPrefix + "valoperpub"

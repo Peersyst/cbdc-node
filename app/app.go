@@ -13,6 +13,8 @@ import (
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/x/auth/posthandler"
 	"github.com/peersyst/cbdc-node/app/ante"
+	"github.com/peersyst/cbdc-node/app/ibc/corridorpause"
+	"github.com/peersyst/cbdc-node/app/ibc/ratelimitv2guard"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -38,6 +40,7 @@ import (
 	"github.com/cosmos/gogoproto/proto"
 	ratelimit "github.com/cosmos/ibc-apps/modules/rate-limiting/v10"
 	ratelimittypes "github.com/cosmos/ibc-apps/modules/rate-limiting/v10/types"
+	ratelimitv2 "github.com/cosmos/ibc-apps/modules/rate-limiting/v10/v2"
 	ibcclienttypes "github.com/cosmos/ibc-go/v10/modules/core/02-client/types"
 	ibcconnectiontypes "github.com/cosmos/ibc-go/v10/modules/core/03-connection/types"
 	ibctesting "github.com/cosmos/ibc-go/v10/testing"
@@ -123,6 +126,7 @@ import (
 
 	ibc "github.com/cosmos/ibc-go/v10/modules/core"
 	ibcporttypes "github.com/cosmos/ibc-go/v10/modules/core/05-port/types"
+	ibcapi "github.com/cosmos/ibc-go/v10/modules/core/api"
 	ibcexported "github.com/cosmos/ibc-go/v10/modules/core/exported"
 	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 
@@ -132,12 +136,15 @@ import (
 	cbdctypes "github.com/peersyst/cbdc-node/x/cbdc/types"
 	poakeeper "github.com/peersyst/cbdc-node/x/poa/keeper"
 	poatypes "github.com/peersyst/cbdc-node/x/poa/types"
+	"github.com/peersyst/cbdc-node/x/qbftclient"
+	qbfttypes "github.com/peersyst/cbdc-node/x/qbftclient/types"
 
 	srvflags "github.com/cosmos/evm/server/flags"
 
 	"github.com/cosmos/evm/x/erc20"
 	erc20keeper "github.com/cosmos/evm/x/erc20/keeper"
 	erc20types "github.com/cosmos/evm/x/erc20/types"
+	erc20v2 "github.com/cosmos/evm/x/erc20/v2"
 	"github.com/cosmos/evm/x/feemarket"
 	feemarketkeeper "github.com/cosmos/evm/x/feemarket/keeper"
 	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
@@ -151,6 +158,7 @@ import (
 	transfer "github.com/cosmos/ibc-go/v10/modules/apps/transfer"
 	transferkeeper "github.com/cosmos/ibc-go/v10/modules/apps/transfer/keeper"
 	ibctransfertypes "github.com/cosmos/ibc-go/v10/modules/apps/transfer/types"
+	transferv2 "github.com/cosmos/ibc-go/v10/modules/apps/transfer/v2"
 
 	// Force-load the tracer engines to trigger registration due to Go-Ethereum v1.10.15 changes
 	_ "github.com/ethereum/go-ethereum/eth/tracers/js"
@@ -556,6 +564,14 @@ func New(
 	)
 	app.TransferKeeper.SetAddressCodec(evmaddress.NewEvmCodec(sdk.GetConfig().GetBech32AccountAddrPrefix()))
 
+	// Route v1 outbound packets through the rate limit keeper, which implements
+	// ICS4Wrapper. Constructed with the channel keeper above, the transfer keeper
+	// would send straight to core IBC and outbound quotas would never be applied
+	// (inbound is unaffected: it runs through the IBCModule stack). Only the v1
+	// send path uses the ICS4Wrapper; v2 accounting happens in ratelimitv2's
+	// OnSendPacket, so this does not double count.
+	app.TransferKeeper.WithICS4Wrapper(app.RateLimitKeeper)
+
 	transferModule := transfer.NewAppModule(app.TransferKeeper)
 	// Create the app.ICAHostKeeper
 	app.ICAHostKeeper = icahostkeeper.NewKeeper(
@@ -642,11 +658,37 @@ func New(
 		AddRoute(ibctransfertypes.ModuleName, transferStack)
 	app.IBCKeeper.SetRouter(ibcRouter)
 
+	/**** IBC V2 ****/
+
+	// create IBC v2 transfer stack from bottom to top of stack, mirroring v1
+	var transferStackV2 ibcapi.IBCModule
+	transferStackV2 = transferv2.NewIBCModule(app.TransferKeeper)
+	transferStackV2 = ratelimitv2.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
+	// ratelimitv2 passes v2 sends with no client-keyed quota silently; the guard
+	// emits an event and logs them, without blocking the packet.
+	transferStackV2 = ratelimitv2guard.NewIBCMiddleware(app.RateLimitKeeper, transferStackV2)
+	transferStackV2 = erc20v2.NewIBCMiddleware(transferStackV2, app.Erc20Keeper)
+
+	// Gov emergency stop per corridor, outermost so a paused client is refused
+	// before anything escrows, mints or converts. x/cbdc's issuance_paused does not
+	// reach IBC, and would stop domestic transfers too.
+	transferStackV2 = corridorpause.NewIBCMiddleware(app.CbdcKeeper, transferStackV2)
+
+	// Create static IBC v2 router, add transfer route, then set it (SetRouterV2 does not seal)
+	ibcRouterV2 := ibcapi.NewRouter()
+	ibcRouterV2.AddRoute(ibctransfertypes.PortID, transferStackV2)
+	app.IBCKeeper.SetRouterV2(ibcRouterV2)
+
 	clientKeeper := app.IBCKeeper.ClientKeeper
 	storeProvider := app.IBCKeeper.ClientKeeper.GetStoreProvider()
 
 	tmLightClientModule := ibctm.NewLightClientModule(appCodec, storeProvider)
 	clientKeeper.AddRoute(ibctm.ModuleName, &tmLightClientModule)
+
+	// Besu/QBFT counterparty light client. Needs no ibc-go change (AddRoute takes
+	// any exported.LightClientModule) and no param update (AllowedClients wildcard).
+	qbftLightClientModule := qbftclient.NewLightClientModule(appCodec, storeProvider)
+	clientKeeper.AddRoute(qbfttypes.ClientType, &qbftLightClientModule)
 
 	/**** Module Hooks ****/
 
@@ -718,6 +760,11 @@ func New(
 	)
 	app.BasicModuleManager.RegisterLegacyAminoCodec(cdc)
 	app.BasicModuleManager.RegisterInterfaces(interfaceRegistry)
+
+	// The QBFT light client has no AppModule (no genesis, no state outside the
+	// client store), so its proto types are registered here; without this the codec
+	// cannot unmarshal them into ibc-go's interface types.
+	qbftclient.RegisterInterfaces(interfaceRegistry)
 
 	// NOTE: upgrade module is required to be prioritized
 	app.mm.SetOrderPreBlockers(

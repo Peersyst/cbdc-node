@@ -1,0 +1,123 @@
+# cosmos/ibc-relayer configuration for the Besu corridor.
+#
+# This is what qbftproofapi was BUILT for: it is a proof-API shim so this
+# relayer can drive the corridor. The relayer does the watching, batching,
+# retrying and crash-resume; qbftproofapi answers exactly one RPC,
+# proofapi.ProofApiService/RelayByTx, and constructs the proofs.
+#
+# ⚠️ This targets the RETIRED devnet pair (cbdc_1449999-1 <-> the besu-devnet
+# rig). The live corridor is Scenario B -- use relayer-config.scenb.yml. Kept
+# because it is the only record of that leg's wiring, and because the retired
+# devnet's rows are still what the shared 'relayer' database collides against
+# (see the postgres note below).
+#
+# Run -- RENDER FIRST. keys_path below carries a CORRIDOR_SECRETS placeholder and
+# the relayer expands nothing, so passing THIS file directly fails to find the keys:
+#   source scripts/corridor/corridor-env.sh
+#   cfg=$(./scripts/corridor/render-config.sh scripts/corridor/relayer-config.yml)
+#   TZ=UTC bin/relayer --config "$cfg"
+# with an attestor and qbftproofapi already up.
+#
+# This leg predates DEC-32 and was driven by cmd/qbftattestor, the first-party
+# sidecar. Scenario B runs upstream cosmos/ibc-attestor instead; both serve
+# ibc_attestor.AttestationService, so qbftproofapi is indifferent to which one
+# answers -- see x/qbftclient/attestor/attestorpb/service.go.
+#
+# 🔴 TZ=UTC is not optional, on this leg either. The relayer stores packet
+# deadlines as local wall-clock in a `timestamp without time zone` column, so any
+# non-UTC host skews every timeout by its offset.
+
+postgres:
+  hostname: 'localhost'
+  port: '42500'
+  # 🔴 A SEPARATE database, deliberately. The relayer dedupes on (client,
+  # sequence) in ibcv2_transfers. The shared 'relayer' database still holds 55
+  # rows from the retired devnet, including qbftclient-0 rows -- and a chain
+  # that has been re-genesised restarts its sequences, so those rows collide
+  # with new packets and the new ones are SILENTLY never relayed. Re-point or
+  # re-create this database whenever either chain is re-genesised.
+  database: 'relayer_corridor'
+
+metrics:
+  prometheus_address: '0.0.0.0:48001'
+
+relayer_api:
+  address: '0.0.0.0:9001'
+
+ibcv2_proof_api:
+  # qbftproofapi. Both directions are served here: outbound it returns
+  # ICS26Router multicall calldata, inbound an unsigned Cosmos TxBody.
+  grpc_address: '127.0.0.1:8888'
+  grpc_tls_enabled: false
+
+signing:
+  # Keyed by chain id: 'cbdc_1449999-1' and '1337'. NOT committed, and NOT in
+  # the worktree -- see relayer-keys.example.json. The placeholder is filled
+  # in by render-config.sh; the relayer expands nothing itself.
+  keys_path: '@CORRIDOR_SECRETS@/relayer-keys.json'
+
+chains:
+  honduras:
+    chain_name: 'honduras'
+    chain_id: 'cbdc_1449999-1'
+    type: 'cosmos'
+    environment: 'testnet'
+    gas_token_symbol: 'XRP'
+    gas_token_coingecko_id: null
+    gas_token_decimals: 18
+    supported_bridges:
+      - ibcv2
+    ibcv2:
+      finality_offset: 0
+      ack_batch_size: 10
+      ack_batch_timeout: 3s
+      ack_batch_concurrency: 1
+      recv_batch_size: 10
+      recv_batch_timeout: 3s
+      recv_batch_concurrency: 1
+      timeout_batch_size: 10
+      timeout_batch_timeout: 3s
+      timeout_batch_concurrency: 1
+      should_relay_success_acks: true
+      should_relay_error_acks: true
+      counterparty_chains:
+        # this chain's client id -> the chain it tracks
+        qbftclient-0: '1337'
+    cosmos:
+      rpc: 'http://127.0.0.1:26657'
+      grpc: '127.0.0.1:9090'
+      grpc_tls_enabled: false
+      address_prefix: 'ethm'
+      tx_submission_delay: 0s
+
+  brazil:
+    chain_name: 'brazil'
+    chain_id: '1337'
+    type: 'evm'
+    environment: 'testnet'
+    gas_token_symbol: 'ETH'
+    gas_token_coingecko_id: null
+    gas_token_decimals: 18
+    supported_bridges:
+      - ibcv2
+    ibcv2:
+      finality_offset: 0
+      ack_batch_size: 10
+      ack_batch_timeout: 3s
+      ack_batch_concurrency: 1
+      recv_batch_size: 10
+      recv_batch_timeout: 3s
+      recv_batch_concurrency: 1
+      timeout_batch_size: 10
+      timeout_batch_timeout: 3s
+      timeout_batch_concurrency: 1
+      should_relay_success_acks: true
+      should_relay_error_acks: true
+      counterparty_chains:
+        client-0: 'cbdc_1449999-1'
+    evm:
+      rpc: 'http://127.0.0.1:8845'
+      contracts:
+        ics_26_router_address: '0x9a3DBCa554e9f6b9257aAa24010DA8377C57c17e'
+        ics_20_transfer_address: '0xfeae27388A65eE984F452f86efFEd42AaBD438FD'
+      tx_submission_delay: 0s
