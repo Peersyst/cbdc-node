@@ -8,8 +8,11 @@
 # all differ, and pointing the relayer at the wrong one fails silently rather
 # than loudly.
 #
-# Run:
-#   TZ=UTC bin/relayer --config scripts/corridor/relayer-config.scenb.yml
+# Run -- RENDER FIRST. keys_path below carries a CORRIDOR_SECRETS placeholder and
+# the relayer expands nothing, so passing THIS file directly fails to find the keys:
+#   source scripts/corridor/corridor-env.sh
+#   cfg=$(./scripts/corridor/render-config.sh scripts/corridor/relayer-config.scenb.yml)
+#   TZ=UTC bin/relayer --config "$cfg"
 # with the attestor and qbftproofapi already up -- which is what
 # scripts/corridor/up-corridor.sh starts.
 #
@@ -49,8 +52,10 @@ ibcv2_proof_api:
 
 signing:
   # Keyed by chain id: 'cbdc-honduras_5040000-1' and '1337'.
-  # NOT committed -- see relayer-keys.example.json.
-  keys_path: 'scripts/corridor/relayer-keys.scenb.json'
+  # NOT committed, and NOT in the worktree -- see relayer-keys.example.json.
+  # The placeholder is filled in by render-config.sh; the relayer
+  # itself expands nothing, so do not point it at this file directly.
+  keys_path: '@CORRIDOR_SECRETS@/relayer-keys.scenb.json'
 
 chains:
   honduras:
@@ -116,6 +121,6 @@ chains:
       # non-validator peers and would serve reads just as well.
       rpc: 'http://127.0.0.1:8845'
       contracts:
-        ics_26_router_address: '0xb7AA3cb25020F302b5F7cB6B98dd5722B345b1ac'
-        ics_20_transfer_address: '0xF51939C25Eb80F86088EE95251F5fd14e49A4d71'
+        ics_26_router_address: '0x5EB5888938e3fE7b334b1838B19C1e828c5148aA'
+        ics_20_transfer_address: '0xBeC8a9e485a4B75d3b14249de7CA6D124fE94795'
       tx_submission_delay: 0s

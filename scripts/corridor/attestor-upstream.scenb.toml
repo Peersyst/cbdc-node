@@ -3,12 +3,18 @@
 # Attests cbdc-honduras_5040000-1 state to the AttestationLightClient on the
 # Scenario B hub Besu (chain 1337). This replaces cmd/qbftattestor per DEC-32.
 #
-# Run:
-#   ibc_attestor server --config scripts/corridor/attestor-upstream.scenb.toml \
-#     --chain-type cosmos --signer-type local \
-#     --keystore-password "$(cat scripts/corridor/attestor-keystore.scenb.pass)"
+# Run -- RENDER FIRST. keystore_path below carries a CORRIDOR_SECRETS placeholder
+# and the attestor expands nothing, so passing THIS file directly makes it look for a
+# keystore whose directory is the unsubstituted placeholder itself:
+#   source scripts/corridor/corridor-env.sh
+#   cfg=$(./scripts/corridor/render-config.sh scripts/corridor/attestor-upstream.scenb.toml)
+#   IBC_ATTESTOR_KEYSTORE_PASSWORD="$(cat "$CORRIDOR_SECRETS/attestor-keystore.scenb.pass")" \
+#     ibc_attestor server --config "$cfg" --chain-type cosmos --signer-type local
 #
-# 🔴 THE KEYSTORE MUST RECOVER 0x256f6899dD7d9b62769Ec802F4eb5aaC05296018.
+# The password goes in the environment, not --keystore-password: upstream's own help
+# says that flag "is visible in process listings", and it is -- to every user on the box.
+#
+# 🔴 THE KEYSTORE MUST RECOVER 0xc08D9c8DAa48F014B9a3D1cC1DC8F83e11CF45B2.
 # That address is written into AttestationLightClient's constructor and the set
 # has no setter, so any other key means signatures the client rejects as an
 # unknown signer -- and fixing it costs a light-client redeploy plus a
@@ -42,4 +48,4 @@ url = "http://127.0.0.1:26657"
 # attestor address is unchanged. The password is NOT read from this file --
 # upstream deliberately takes it from --keystore-password or
 # IBC_ATTESTOR_KEYSTORE_PASSWORD so secrets stay out of config.
-keystore_path = "scripts/corridor/attestor-keystore.scenb"
+keystore_path = "@CORRIDOR_SECRETS@/attestor-keystore.scenb"

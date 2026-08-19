@@ -11,8 +11,11 @@
 # devnet's rows are still what the shared 'relayer' database collides against
 # (see the postgres note below).
 #
-# Run:
-#   TZ=UTC bin/relayer --config scripts/corridor/relayer-config.yml
+# Run -- RENDER FIRST. keys_path below carries a CORRIDOR_SECRETS placeholder and
+# the relayer expands nothing, so passing THIS file directly fails to find the keys:
+#   source scripts/corridor/corridor-env.sh
+#   cfg=$(./scripts/corridor/render-config.sh scripts/corridor/relayer-config.yml)
+#   TZ=UTC bin/relayer --config "$cfg"
 # with an attestor and qbftproofapi already up.
 #
 # This leg predates DEC-32 and was driven by cmd/qbftattestor, the first-party
@@ -48,9 +51,10 @@ ibcv2_proof_api:
   grpc_tls_enabled: false
 
 signing:
-  # Keyed by chain id: 'cbdc_1449999-1' and '1337'. NOT committed -- see
-  # relayer-keys.example.json.
-  keys_path: 'scripts/corridor/relayer-keys.json'
+  # Keyed by chain id: 'cbdc_1449999-1' and '1337'. NOT committed, and NOT in
+  # the worktree -- see relayer-keys.example.json. The placeholder is filled
+  # in by render-config.sh; the relayer expands nothing itself.
+  keys_path: '@CORRIDOR_SECRETS@/relayer-keys.json'
 
 chains:
   honduras:

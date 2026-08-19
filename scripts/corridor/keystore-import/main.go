@@ -19,9 +19,12 @@
 // Usage:
 //
 //	go run ./scripts/corridor/keystore-import \
-//	  -in scripts/corridor/attestor-key.scenb.json \
-//	  -out scripts/corridor/attestor-keystore.scenb \
-//	  -password-file scripts/corridor/attestor-keystore.scenb.pass
+//	  -in  "$CORRIDOR_SECRETS/attestor-key.scenb.json" \
+//	  -out "$CORRIDOR_SECRETS/attestor-keystore.scenb" \
+//	  -password-file "$CORRIDOR_SECRETS/attestor-keystore.scenb.pass"
+//
+// CORRIDOR_SECRETS (default ~/.config/cbdc-corridor) is set by
+// scripts/corridor/corridor-env.sh. Key material is kept outside the worktree.
 package main
 
 import (

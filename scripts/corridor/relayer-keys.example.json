@@ -1,6 +1,7 @@
 {
   "_comment": [
-    "Template for the relayer's signing keys. Copy to relayer-keys.json and fill in.",
+    "Template for the relayer's signing keys. Copy to $CORRIDOR_SECRETS/relayer-keys.json",
+    "(default ~/.config/cbdc-corridor) and fill in. Do NOT keep a filled-in copy here.",
     "Keyed by CHAIN ID: the Cosmos chain-id string, and the EVM chain id as a number-string.",
     "",
     "The relayer needs its OWN accounts on both chains, not the sender's. Sharing an",
@@ -12,7 +13,9 @@
     "Get the Cosmos key with:",
     "  bin/hnld keys unsafe-export-eth-key relayer --keyring-backend test --home .hnld-rig",
     "",
-    "relayer-keys.json is gitignored. Never commit a filled-in copy."
+    "Filled-in keys live OUTSIDE the worktree, so there is nothing here to commit by",
+    "accident. scripts/corridor/render-config.sh writes the relayer config that names",
+    "them, since the relayer expands neither ~ nor $VAR in keys_path."
   ],
   "cbdc_1449999-1": {
     "name": "Honduras (cbdc-node) relayer",

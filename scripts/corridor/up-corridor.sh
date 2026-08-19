@@ -225,7 +225,11 @@ corridor leg up: $CBDC_CHAIN <-> $BESU_CHAIN
 Relaying is NOT running. Choose one:
   cosmos/ibc-relayer  the intended component. Needs a hash fed to
                       Relay(tx_hash, chain_id) -- it has no event loop by design.
-                      Start it as:  TZ=UTC bin/relayer --config <config>
+                      Start it as:
+                        cfg=\$(./scripts/corridor/render-config.sh scripts/corridor/relayer-config.scenb.yml)
+                        TZ=UTC ../ibc-relayer/bin/relayer --config "\$cfg"
+                      The render step resolves @CORRIDOR_SECRETS@ in keys_path;
+                      the relayer expands nothing itself.
                       TZ=UTC is mandatory, not tidiness: deadlines are stored as
                       local wall-clock in a timestamp-without-time-zone column,
                       so a non-UTC host skews every timeout by its offset.

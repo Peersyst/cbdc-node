@@ -27,6 +27,12 @@
 __ce_fail() { echo "corridor-env: $*" >&2; return 1; }
 
 # ── Inputs: the only things that are genuinely decisions ─────────────────────
+# Where signing material lives. Deliberately OUTSIDE the worktree: a key inside
+# the checkout is one `git add -A` away from a push, and .gitignore only protects
+# the filenames someone remembered to enumerate -- which is exactly how
+# relayer-keys.scenb.json.bak-20260818 ended up unignored.
+CORRIDOR_SECRETS="${CORRIDOR_SECRETS:-$HOME/.config/cbdc-corridor}"
+
 CBDC_CHAIN="${CBDC_CHAIN:-cbdc-honduras_5040000-1}"   # chain identity
 CBDC_RPC="${CBDC_RPC:-http://127.0.0.1:26657}"
 BESU_RPC="${BESU_RPC:-http://127.0.0.1:8845}"
@@ -117,7 +123,7 @@ fi
 RELAYER_ADDR=$("$HNLD" keys show "$RELAYER_KEY_NAME" -a \
   --keyring-backend test --home "$CBDC_HOME" 2>/dev/null || true)
 
-KEYSTORE="${KEYSTORE:-$CORRIDOR_HOME/scripts/corridor/attestor-keystore.scenb}"
+KEYSTORE="${KEYSTORE:-$CORRIDOR_SECRETS/attestor-keystore.scenb}"
 KEYSTORE_PASSWORD_FILE="${KEYSTORE_PASSWORD_FILE:-$KEYSTORE.pass}"
 if [ -r "$KEYSTORE" ] && command -v jq >/dev/null 2>&1; then
   # Web3 v3 keystores record the address unprefixed and lowercase.
@@ -137,7 +143,7 @@ export CBDC_CHAIN CBDC_RPC CBDC_HOME HNLD EVM_CHAIN_ID \
        ROUTER TRANSFER LIGHT_CLIENT \
        RELAYER_KEY_NAME RELAYER_ADDR \
        ATTESTOR_IMAGE ATTESTOR_ADDR ATTESTOR_GRPC KEYSTORE KEYSTORE_PASSWORD_FILE \
-       CORRIDOR_HOME LEG_DIR STATE_DIR PROOF_API
+       CORRIDOR_HOME CORRIDOR_SECRETS LEG_DIR STATE_DIR PROOF_API
 
 # ── Report, marking what is still missing and which step supplies it ─────────
 __ce_row() { printf '  %-16s %s\n' "$1" "${2:-— (set by $3)}"; }
@@ -150,4 +156,5 @@ __ce_row ATTESTOR_ADDR "$ATTESTOR_ADDR" "C0: keystore"
 __ce_row ROUTER        "$ROUTER"        "C2: forge script (auto-read from its broadcast)"
 __ce_row TRANSFER      "$TRANSFER"      "C2, via ROUTER"
 __ce_row LIGHT_CLIENT  "$LIGHT_CLIENT"  "C2, via ROUTER"
+__ce_row SECRETS       "$CORRIDOR_SECRETS"
 unset __ce_evm __ce_besu __ce_att __ce_r __ce_pin __ce_pinned
