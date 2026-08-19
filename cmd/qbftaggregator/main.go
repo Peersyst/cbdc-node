@@ -72,7 +72,10 @@ func main() {
 	if *attestors == "" || *minSigs <= 0 {
 		log.Fatal("required: -attestors -min-sigs")
 	}
-	addrs := strings.Split(*attestors, ",")
+	addrs, err := parseAttestors(*attestors)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if *minSigs > len(addrs) {
 		log.Fatalf("-min-sigs %d exceeds the %d attestors configured: this can never produce a proof", *minSigs, len(addrs))
 	}
@@ -84,7 +87,6 @@ func main() {
 
 	a := &aggregator{minSigs: *minSigs, timeout: *timeout}
 	for _, addr := range addrs {
-		addr = strings.TrimSpace(addr)
 		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
 			log.Fatalf("attestor %s: %v", addr, err)
@@ -98,8 +100,29 @@ func main() {
 	}
 	srv := grpc.NewServer()
 	pb.RegisterAggregatorServiceServer(srv, a)
-	log.Printf("qbftaggregator on %s: %d-of-%d over %s", *listen, *minSigs, len(a.backends), *attestors)
+	log.Printf("qbftaggregator on %s: %d-of-%d over %s", *listen, *minSigs, len(a.backends), strings.Join(addrs, ","))
 	log.Fatal(srv.Serve(lis))
+}
+
+// parseAttestors splits and trims the -attestors list, rejecting empty and
+// duplicate entries. A repeated address is fatal rather than deduped: the
+// operator who wrote it believes they have more attestors than they do, and
+// the threshold below would count one key several times toward m-of-n.
+func parseAttestors(csv string) ([]string, error) {
+	addrs := strings.Split(csv, ",")
+	seen := make(map[string]bool, len(addrs))
+	for i, addr := range addrs {
+		addr = strings.TrimSpace(addr)
+		if addr == "" {
+			return nil, fmt.Errorf("-attestors %q contains an empty address", csv)
+		}
+		if seen[addr] {
+			return nil, fmt.Errorf("attestor %s is listed more than once: every entry must be a distinct attestor, or one key counts twice toward the threshold", addr)
+		}
+		seen[addr] = true
+		addrs[i] = addr
+	}
+	return addrs, nil
 }
 
 type result struct {
@@ -167,7 +190,7 @@ func (a *aggregator) merge(
 	kind string,
 ) (*pb.AggregatedAttestation, error) {
 	var merged *pb.AggregatedAttestation
-	var sigs [][]byte
+	sigs := make([][]byte, 0, len(results))
 	var refused []string
 
 	for _, r := range results {
@@ -199,16 +222,25 @@ func (a *aggregator) merge(
 					"Two attestors disagree about cbdc-node's state; do not retry, investigate which one is wrong",
 				kind, att.GetHeight(), r.addr)
 		}
-		sigs = append(sigs, att.GetSignatures()...)
+		// A compliant qbftattestor holds one key and returns exactly one
+		// signature. More means this backend is not an attestor sidecar (a
+		// chained aggregator, most likely) and cannot be counted as one
+		// distinct signer; it is refused like any other bad response, so one
+		// misconfigured entry does not sink a quorum the rest can meet.
+		if n := len(att.GetSignatures()); n != 1 {
+			refused = append(refused, fmt.Sprintf("%s: returned %d signatures, a qbftattestor returns exactly 1", r.addr, n))
+			continue
+		}
+		sigs = append(sigs, att.GetSignatures()[0])
 	}
 
 	if len(sigs) < a.minSigs {
 		return nil, fmt.Errorf(
-			"%s attestation has %d signature(s), need %d: %s",
+			"%s attestation has signatures from %d attestor(s), need %d: %s",
 			kind, len(sigs), a.minSigs, strings.Join(refused, "; "))
 	}
 	if len(refused) > 0 {
-		log.Printf("%s height=%d: proceeding with %d/%d signatures; refusals: %s",
+		log.Printf("%s height=%d: proceeding with signatures from %d of %d attestors; refusals: %s",
 			kind, merged.GetHeight(), len(sigs), len(a.backends), strings.Join(refused, "; "))
 	}
 	merged.Signatures = sigs
