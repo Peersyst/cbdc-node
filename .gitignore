@@ -36,15 +36,18 @@ bin/
 # Filled-in relayer signing keys, one file per corridor leg. Glob rather than a
 # single name: a second leg means a second keys file, and a private key that is
 # only ignored if someone remembers to extend this list is not ignored.
-scripts/corridor/relayer-keys*.json
+scripts/corridor/relayer-keys*.json*
 !scripts/corridor/relayer-keys.example.json
 
 # attestor signing keys — never commit, and never lose either. The attestor set is
 # fixed in AttestationLightClient's constructor with no setter, so a key that only
 # ever existed in a shell scrollback costs a light-client redeploy to replace.
-scripts/corridor/attestor-key*.json
+scripts/corridor/attestor-key*.json*
 # The same key in the Web3 keystore form cosmos/ibc-attestor reads, plus the
 # password that opens it. Both are as sensitive as the hex above: together they
 # ARE the hex, and separately neither is useful.
 scripts/corridor/attestor-keystore*
 
+
+# Working docs — kept locally, deliberately untracked
+docs/*.md
