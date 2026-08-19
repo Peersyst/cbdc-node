@@ -62,10 +62,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("cbdc rpc: %v", err)
 	}
-	height := tip - 5
-	if height < 2 {
+	// Guard before subtracting: tip is unsigned, so tip-5 on a chain shorter
+	// than 5 blocks wraps to ~1.8e19 and the height check below never fires.
+	if tip < 7 {
 		log.Fatalf("chain is only %d blocks tall; nothing safe to attest yet", tip)
 	}
+	height := tip - 5
 
 	resp, err := cli.StateAttestation(ctx, &apb.StateAttestationRequest{Height: height})
 	if err != nil {
