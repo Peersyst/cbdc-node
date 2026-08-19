@@ -158,3 +158,31 @@ func TestExtraDataRoundTrip(t *testing.T) {
 		t.Errorf("round trip changed extraData:\n got %x\nwant %x", reencoded, original)
 	}
 }
+
+// A header carrying more committed seals than the trusted set has members is
+// invalid by construction: QBFT gives each validator one seal and every committer
+// must be a member, so at most len(validators) distinct seals can be valid.
+// VerifyCommitSeals must reject such a header on the count alone, before recovering
+// any signature -- this is what bounds the elliptic-curve work an attacker-supplied
+// header can force (a ~1MB extraData is ~16k seals).
+//
+// The header here is sealed by five validators but checked against a trusted set of
+// three. That the error is ErrTooManySeals and not ErrUnknownCommitter -- two of the
+// five signers are outside the trusted set -- is what proves the count gate ran
+// before any ecrecover.
+func TestVerifyCommitSeals_TooManySeals(t *testing.T) {
+	keys := genKeys(t, 5)
+	trusted := validatorsOf(keys[:3])
+
+	if err := types.VerifyCommitSeals(sealedHeader(t, keys, 5), trusted); !errors.Is(err, types.ErrTooManySeals) {
+		t.Errorf("five seals against three validators should be rejected on count, got %v", err)
+	}
+
+	// The bound is inclusive: a super-quorum header where every trusted validator
+	// sealed carries exactly len(validators) seals and must still verify. This
+	// guards against the gate being written as >= .
+	full := genKeys(t, 4)
+	if err := types.VerifyCommitSeals(sealedHeader(t, full, 4), validatorsOf(full)); err != nil {
+		t.Errorf("all four validators sealing should verify, got %v", err)
+	}
+}

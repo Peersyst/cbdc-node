@@ -17,6 +17,11 @@ var (
 	// ErrQuorumNotMet is returned when a header carries fewer distinct seals than
 	// QBFT finality requires.
 	ErrQuorumNotMet = errors.New("qbft: committed seals below quorum")
+	// ErrTooManySeals is returned when a header carries more committed seals than
+	// the trusted validator set has members. Such a header is invalid by
+	// construction -- it must repeat a sealer or include a non-member -- so it is
+	// rejected before any signature recovery.
+	ErrTooManySeals = errors.New("qbft: more committed seals than validators")
 )
 
 // RequiredQuorum returns the number of distinct committed seals a QBFT header must
@@ -40,6 +45,19 @@ func RequiredQuorum(validatorCount int) int {
 func VerifyCommitSeals(h *ethtypes.Header, validators []common.Address) error {
 	if len(validators) == 0 {
 		return ErrNoValidators
+	}
+
+	// A valid header carries at most one seal per trusted validator: every
+	// committer must be a distinct member of the set that sealed it. Rejecting on
+	// the seal count before recovery bounds the signature-recovery work an
+	// attacker-supplied header can force to len(validators), and rejects nothing
+	// the membership and duplicate checks below would have accepted.
+	e, err := DecodeExtraData(h.Extra)
+	if err != nil {
+		return err
+	}
+	if len(e.Seals) > len(validators) {
+		return fmt.Errorf("%w: %d seals, %d validators", ErrTooManySeals, len(e.Seals), len(validators))
 	}
 
 	committers, err := RecoverCommitters(h)
