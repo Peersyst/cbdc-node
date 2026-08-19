@@ -33,10 +33,13 @@ package main
 // guard is one that prevents it being produced, not one that notices afterwards.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -207,23 +210,47 @@ func (s *server) provenAbsent(ctx context.Context, path []byte, height uint64) e
 }
 
 // openGuardState loads the durable log and reopens it for appending.
+//
+// A trailing record with no newline is a crash mid-append: its attestation was
+// never requested (guardHeight persists before asking), so it is truncated
+// away -- truncated, not just skipped, or the next append would fuse with it
+// into a corrupt record that hides every height recorded after it. Anything
+// else that fails to parse means the log was edited or shared between
+// processes, and attesting on top of an untrusted log is the freeze risk
+// itself, so it is fatal. So is a log already holding two timestamps for one
+// height: the conflicting signature may already exist.
 func openGuardState(dir string) (*guardState, error) {
 	g := &guardState{seen: map[uint64]uint64{}}
 	path := filepath.Join(dir, seenFile)
 
-	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o600)
-	if err != nil {
+	raw, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	dec := json.NewDecoder(f)
-	for {
-		var r seenRecord
-		if err := dec.Decode(&r); err != nil {
+	rest, goodLen := raw, 0
+	for len(rest) > 0 {
+		nl := bytes.IndexByte(rest, '\n')
+		if nl < 0 {
+			log.Printf("guard: truncating torn trailing record %q from %s (crash mid-append; its attestation was never requested)", rest, path)
+			if err := os.Truncate(path, int64(goodLen)); err != nil {
+				return nil, fmt.Errorf("truncate torn record: %w", err)
+			}
 			break
 		}
-		g.seen[r.Height] = r.Timestamp
+		line := rest[:nl]
+		rest = rest[nl+1:]
+		goodLen += nl + 1
+		var rec seenRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return nil, fmt.Errorf("corrupt record in %s: %q: %v", path, line, err)
+		}
+		if prev, ok := g.seen[rec.Height]; ok && prev != rec.Timestamp {
+			return nil, fmt.Errorf(
+				"%s records two timestamps for height %d (%d then %d): the freeze guard has already been violated once; do NOT attest against the existing light client",
+				path, rec.Height, prev, rec.Timestamp)
+		}
+		g.seen[rec.Height] = rec.Timestamp
 	}
-	f.Close()
 
 	g.seenLog, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {

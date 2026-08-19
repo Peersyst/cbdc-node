@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -113,6 +114,70 @@ func TestGuardHeight_SurvivesRestart(t *testing.T) {
 	}
 	if err := (&server{guard: reopened}).guardHeight(42, 1700000999); err == nil {
 		t.Fatal("guard forgot height 42 across a restart -- the conflict it exists to stop would go through")
+	}
+}
+
+// A crash mid-append leaves a torn trailing record. It must be truncated on
+// load -- not just skipped -- or the next append fuses with it into a corrupt
+// line that silently blinds the guard to every height recorded after it.
+func TestOpenGuardState_TruncatesTornTail(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, seenFile)
+	torn := `{"height":1,"timestamp":100}` + "\n" + `{"height":2,"timesta`
+	if err := os.WriteFile(path, []byte(torn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	g, err := openGuardState(dir)
+	if err != nil {
+		t.Fatalf("a torn tail is a normal crash artifact, not corruption: %v", err)
+	}
+	s := &server{guard: g}
+	if err := s.guardHeight(1, 999); err == nil {
+		t.Fatal("guard forgot height 1, which was fully recorded before the torn tail")
+	}
+	if err := s.guardHeight(3, 300); err != nil {
+		t.Fatal(err)
+	}
+	g.seenLog.Close()
+
+	reopened, err := openGuardState(dir)
+	if err != nil {
+		t.Fatalf("log corrupt after appending over a torn tail -- truncation did not happen: %v", err)
+	}
+	if err := (&server{guard: reopened}).guardHeight(3, 999); err == nil {
+		t.Fatal("height 3 forgotten across restart: its record fused with the torn tail")
+	}
+}
+
+// A log damaged before truncation existed -- a torn record already fused with a
+// later append -- cannot say which heights it lost, so starting on it must be
+// refused, not silently read up to the damage.
+func TestOpenGuardState_RefusesFusedLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, seenFile)
+	fused := `{"height":1,"timestamp":100}` + "\n" +
+		`{"height":2,"timesta{"height":3,"timestamp":300}` + "\n" +
+		`{"height":4,"timestamp":400}` + "\n"
+	if err := os.WriteFile(path, []byte(fused), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openGuardState(dir); err == nil {
+		t.Fatal("openGuardState accepted a fused corrupt line -- it would forget every height recorded after it")
+	}
+}
+
+// A log that already records two timestamps for one height means the guard was
+// violated before this start; the conflicting attestation may already exist.
+func TestOpenGuardState_RefusesViolatedLog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, seenFile)
+	violated := `{"height":7,"timestamp":100}` + "\n" + `{"height":7,"timestamp":200}` + "\n"
+	if err := os.WriteFile(path, []byte(violated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openGuardState(dir); err == nil {
+		t.Fatal("openGuardState accepted a log holding two timestamps for height 7 -- the guard was already violated")
 	}
 }
 
