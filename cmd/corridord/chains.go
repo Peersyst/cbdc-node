@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -283,6 +284,14 @@ func (c *cbdcRPC) get(ctx context.Context, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// CometBFT serves JSON-RPC errors as non-200 with a JSON body whose
+		// fields decode into `out` as zero values -- exactly the shape a
+		// legitimate empty result has. Refuse here so no caller can read an
+		// error as an answer. Capped read, same as askAttestor.
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		return fmt.Errorf("GET %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(msg)))
+	}
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
@@ -469,12 +478,22 @@ func (c *cbdcRPC) storeValueSet(ctx context.Context, path []byte) (bool, error) 
 	var out struct {
 		Result struct {
 			Response struct {
+				Code  uint32 `json:"code"`
+				Log   string `json:"log"`
 				Value string `json:"value"`
 			} `json:"response"`
 		} `json:"result"`
 	}
 	if err := c.get(ctx, "/abci_query?"+q.Encode(), &out); err != nil {
 		return false, err
+	}
+	if out.Result.Response.Code != 0 {
+		// Fail CLOSED, mirroring besuClient.commitmentSet: a failed query must
+		// not be read as "not set", which for a receipt would redeliver every
+		// tick and for a send commitment would mark the packet refunded --
+		// stranding its escrow silently -- when it was merely unqueried.
+		return false, fmt.Errorf("abci_query failed, refusing to assume: code=%d log=%q",
+			out.Result.Response.Code, out.Result.Response.Log)
 	}
 	return out.Result.Response.Value != "", nil
 }
