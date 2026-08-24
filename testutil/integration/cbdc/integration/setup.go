@@ -32,6 +32,7 @@ import (
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 	cbdccommon "github.com/peersyst/cbdc-node/testutil/integration/cbdc/common"
 	cbdctypes "github.com/peersyst/cbdc-node/x/cbdc/types"
+	swaptypes "github.com/peersyst/cbdc-node/x/swap/types"
 
 	"github.com/peersyst/cbdc-node/app"
 )
@@ -67,6 +68,7 @@ var genesisSetupFunctions = map[string]genSetupFn{
 		return genesisState, nil
 	},
 	capabilitytypes.ModuleName: genStateSetter[*capabilitytypes.GenesisState](capabilitytypes.ModuleName),
+	swaptypes.ModuleName:       genStateSetter[*swaptypes.GenesisState](swaptypes.ModuleName),
 }
 
 // genStateSetter is a generic function to set module-specific genesis state

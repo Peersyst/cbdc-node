@@ -14,6 +14,7 @@ import (
 	evmkeeper "github.com/cosmos/evm/x/vm/keeper"
 	ibckeeper "github.com/cosmos/ibc-go/v10/modules/core/keeper"
 	poakeeper "github.com/peersyst/cbdc-node/x/poa/keeper"
+	swapkeeper "github.com/peersyst/cbdc-node/x/swap/keeper"
 )
 
 func (n *IntegrationNetwork) BankKeeper() bankkeeper.Keeper {
@@ -58,6 +59,10 @@ func (n *IntegrationNetwork) FeeMarketKeeper() feemarketkeeper.Keeper {
 
 func (n *IntegrationNetwork) PoaKeeper() poakeeper.Keeper {
 	return n.app.PoaKeeper
+}
+
+func (n *IntegrationNetwork) SwapKeeper() swapkeeper.Keeper {
+	return n.app.SwapKeeper
 }
 
 func (n *IntegrationNetwork) IBCKeeper() *ibckeeper.Keeper {

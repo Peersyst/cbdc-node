@@ -1,0 +1,20 @@
+syntax = "proto3";
+package swap;
+
+import "gogoproto/gogo.proto";
+import "swap/params.proto";
+import "swap/swap.proto";
+
+option go_package = "github.com/peersyst/cbdc-node/x/swap/types";
+
+// GenesisState defines the swap module's genesis state.
+message GenesisState {
+  // prices is the full set of stored exchange rates.
+  repeated Price prices = 1 [ (gogoproto.nullable) = false ];
+  // params is the module's parameter set.
+  Params params = 2 [ (gogoproto.nullable) = false ];
+  // pending_swaps are escrowed legs awaiting payout. Normally empty: an entry
+  // lives only between MsgSwap and MsgPaySwap, usually within one transaction.
+  // Exported so an escrow that outlived a restart is not silently dropped.
+  repeated PendingSwap pending_swaps = 3 [ (gogoproto.nullable) = false ];
+}

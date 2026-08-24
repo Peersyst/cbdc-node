@@ -138,6 +138,9 @@ import (
 	poatypes "github.com/peersyst/cbdc-node/x/poa/types"
 	"github.com/peersyst/cbdc-node/x/qbftclient"
 	qbfttypes "github.com/peersyst/cbdc-node/x/qbftclient/types"
+	"github.com/peersyst/cbdc-node/x/swap"
+	swapkeeper "github.com/peersyst/cbdc-node/x/swap/keeper"
+	swaptypes "github.com/peersyst/cbdc-node/x/swap/types"
 
 	srvflags "github.com/cosmos/evm/server/flags"
 
@@ -184,6 +187,9 @@ var (
 		feemarkettypes.ModuleName:      nil,
 		poatypes.ModuleName:            {authtypes.Minter, authtypes.Burner},
 		cbdctypes.ModuleName:           {authtypes.Minter, authtypes.Burner},
+		// No permissions: x/swap mints nothing. Its module account holds only the
+		// transient escrow between a swap's two legs.
+		swaptypes.ModuleName: nil,
 	}
 )
 
@@ -261,6 +267,7 @@ type App struct {
 	// cbdc keepers
 	PoaKeeper  poakeeper.Keeper
 	CbdcKeeper cbdckeeper.Keeper
+	SwapKeeper swapkeeper.Keeper
 
 	// mm is the module manager
 	mm                 *module.Manager
@@ -315,6 +322,7 @@ func New(
 		// Ethermint
 		evmtypes.StoreKey, feemarkettypes.StoreKey,
 		erc20types.StoreKey,
+		swaptypes.StoreKey,
 	)
 	tkeys := storetypes.NewTransientStoreKeys(paramstypes.TStoreKey, evmtypes.TransientKey, feemarkettypes.TransientKey)
 
@@ -490,6 +498,13 @@ func New(
 		app.BankKeeper,
 		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 		BaseDenom,
+	)
+
+	app.SwapKeeper = *swapkeeper.NewKeeper(
+		appCodec,
+		runtime.NewKVStoreService(keys[swaptypes.StoreKey]),
+		app.BankKeeper,
+		authtypes.NewModuleAddress(govtypes.ModuleName).String(),
 	)
 
 	// Ethermint keepers
@@ -739,6 +754,7 @@ func New(
 		// cbdc app modules
 		poa.NewAppModule(appCodec, app.PoaKeeper, app.BankKeeper, app.StakingKeeper, app.AccountKeeper, app.interfaceRegistry),
 		cbdc.NewAppModule(appCodec, app.CbdcKeeper, app.AccountKeeper, app.interfaceRegistry),
+		swap.NewAppModule(appCodec, app.SwapKeeper, app.AccountKeeper),
 	)
 
 	// BasicModuleManager defines the module BasicManager which is in charge of setting up basic,
@@ -831,6 +847,7 @@ func New(
 		erc20types.ModuleName,
 		poatypes.ModuleName,
 		cbdctypes.ModuleName,
+		swaptypes.ModuleName,
 		crisistypes.ModuleName,
 		ratelimittypes.ModuleName,
 	}
@@ -887,6 +904,7 @@ func New(
 
 	app.setPostHandler()
 	app.setupUpgradeHandlers()
+	app.setupStoreLoader()
 
 	// At startup, after all modules have been registered, check that all prot
 	// annotations are correct.
