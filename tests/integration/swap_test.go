@@ -257,26 +257,31 @@ func (s *SwapTestSuite) TestSwapWithoutPriceFails() {
 	require.Equal(s.T(), before, s.balance(key.AccAddr, foreignDenom), "balance must be untouched")
 }
 
-// One rate per pair: quoting ahnl -> uusd makes uusd -> ahnl exchangeable at
-// 1/rate, so a single proposal covers both directions.
+// One rate per pair: the opposite direction is derived as 1/rate at settlement.
+//
+// Settles INTO the foreign denom on purpose. Gas is paid in app.BaseDenom and
+// dwarfs a payout of this size, so the native balance cannot carry an exact
+// assertion — the foreign denom is untouched by fees and can.
 func (s *SwapTestSuite) TestSwapDerivesReversePrice() {
 	key := s.keyring.GetKey(2)
-	before := s.balance(key.AccAddr, foreignDenom)
 
-	// Rate is set ahnl -> uusd; the swap is uusd -> ahnl.
-	require.NoError(s.T(), s.setPrice(key, app.BaseDenom, foreignDenom, "25"))
+	// Quoted uusd -> ahnl; the swap is the reverse, ahnl -> uusd, so the rate
+	// used is 1/0.04 = 25.
+	require.NoError(s.T(), s.setPrice(key, foreignDenom, app.BaseDenom, "0.04"))
 
-	amount := sdkmath.NewInt(1_000_000)
-	require.NoError(s.T(), s.escrow(key, foreignDenom, app.BaseDenom, amount))
-	require.Equal(s.T(), before.Sub(amount), s.balance(key.AccAddr, foreignDenom))
+	amount := sdkmath.NewInt(1_000)
+	foreignBefore := s.balance(key.AccAddr, foreignDenom)
+	require.NoError(s.T(), s.escrow(key, app.BaseDenom, foreignDenom, amount))
 
 	pay := swaptypes.NewMsgPaySwap(s.exchangeStr, key.AccAddr.String())
 	_, err := s.factory.CommitCosmosTx(s.exchange.Priv, factory.CosmosTxArgs{Msgs: []sdk.Msg{pay}})
 	require.NoError(s.T(), err)
 	require.NoError(s.T(), s.network.NextBlock())
 
-	// 1/25 = 0.04, so 1e6 uusd settles at 40000 ahnl.
-	require.NoError(s.T(), s.network.NextBlock())
+	// 1/0.04 = 25, so 1000 ahnl settles at exactly 25000 uusd. Asserting the
+	// figure is the point: without it the derivation could return anything.
+	expected := sdkmath.NewInt(25_000)
+	require.Equal(s.T(), foreignBefore.Add(expected), s.balance(key.AccAddr, foreignDenom))
 }
 
 // An account cannot swap somebody else's funds.
