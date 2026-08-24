@@ -6,3 +6,4 @@ mockgen -source=x/poa/testutil/keys.go -package testutil -destination=x/poa/test
 mockgen -source=x/poa/testutil/expected_msg_server.go -package testutil -destination=x/poa/testutil/expected_msg_server_mock.go
 mockgen -source=x/poa/testutil/staking_hooks.go -package testutil -destination=x/poa/testutil/staking_hooks_mock.go
 mockgen -source=x/cbdc/types/expected_keepers.go -package testutil -destination=x/cbdc/testutil/expected_keepers_mock.go
+mockgen -source=x/swap/types/expected_keepers.go -package testutil -destination=x/swap/testutil/expected_keepers_mock.go

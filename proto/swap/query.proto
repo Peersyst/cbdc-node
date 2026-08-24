@@ -1,0 +1,77 @@
+syntax = "proto3";
+package swap;
+
+import "gogoproto/gogo.proto";
+import "google/api/annotations.proto";
+import "cosmos/base/query/v1beta1/pagination.proto";
+import "swap/params.proto";
+import "swap/swap.proto";
+
+option go_package = "github.com/peersyst/cbdc-node/x/swap/types";
+
+// Query defines the gRPC querier service.
+service Query {
+  // Price queries the exchange rate stored for a single ordered denom pair.
+  //
+  // The denoms are query-string parameters rather than path segments because
+  // IBC voucher denoms contain a slash, which no path template can match.
+  rpc Price(QueryPriceRequest) returns (QueryPriceResponse) {
+    option (google.api.http).get = "/cbdc/swap/price";
+  }
+  // Prices queries every stored exchange rate.
+  rpc Prices(QueryPricesRequest) returns (QueryPricesResponse) {
+    option (google.api.http).get = "/cbdc/swap/prices";
+  }
+  // Params queries the module's parameter set.
+  rpc Params(QueryParamsRequest) returns (QueryParamsResponse) {
+    option (google.api.http).get = "/cbdc/swap/params";
+  }
+  // PendingSwap queries the escrowed-but-unpaid swap for an address, if any.
+  //
+  // The address is a query-string parameter for the same reason the price pair
+  // is: nothing about it is guaranteed path-safe.
+  rpc PendingSwap(QueryPendingSwapRequest) returns (QueryPendingSwapResponse) {
+    option (google.api.http).get = "/cbdc/swap/pending";
+  }
+}
+
+// QueryPendingSwapRequest is request type for the Query/PendingSwap RPC method.
+message QueryPendingSwapRequest { string address = 1; }
+
+// QueryPendingSwapResponse is response type for the Query/PendingSwap RPC method.
+message QueryPendingSwapResponse {
+  // found is false when the address has nothing outstanding, which is the normal
+  // state — a pending swap exists only between an exchange's two legs.
+  bool found = 1;
+  PendingSwap pending_swap = 2 [ (gogoproto.nullable) = false ];
+}
+
+// QueryParamsRequest is request type for the Query/Params RPC method.
+message QueryParamsRequest {}
+
+// QueryParamsResponse is response type for the Query/Params RPC method.
+message QueryParamsResponse {
+  Params params = 1 [ (gogoproto.nullable) = false ];
+}
+
+// QueryPriceRequest is request type for the Query/Price RPC method.
+message QueryPriceRequest {
+  string from_denom = 1;
+  string to_denom = 2;
+}
+
+// QueryPriceResponse is response type for the Query/Price RPC method.
+message QueryPriceResponse {
+  Price price = 1 [ (gogoproto.nullable) = false ];
+}
+
+// QueryPricesRequest is request type for the Query/Prices RPC method.
+message QueryPricesRequest {
+  cosmos.base.query.v1beta1.PageRequest pagination = 1;
+}
+
+// QueryPricesResponse is response type for the Query/Prices RPC method.
+message QueryPricesResponse {
+  repeated Price prices = 1 [ (gogoproto.nullable) = false ];
+  cosmos.base.query.v1beta1.PageResponse pagination = 2;
+}

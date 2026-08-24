@@ -1,0 +1,21 @@
+syntax = "proto3";
+package swap;
+
+import "cosmos_proto/cosmos.proto";
+
+option go_package = "github.com/peersyst/cbdc-node/x/swap/types";
+
+// Params defines the parameters for the module.
+message Params {
+  // exchange_address receives the incoming asset when a swap converts it. It
+  // holds the collateral backing every unit this module has minted.
+  //
+  // It is gov-controlled via MsgUpdateParams rather than fixed at genesis
+  // because it is an x/group policy address, which does not exist until the
+  // group is created — after the chain is already running.
+  //
+  // Empty, the default, disables swapping entirely: with nowhere to put the
+  // incoming asset there is no way to convert without minting against
+  // collateral the chain never took custody of.
+  string exchange_address = 1 [ (cosmos_proto.scalar) = "cosmos.AddressString" ];
+}
